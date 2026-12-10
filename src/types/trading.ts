@@ -679,6 +679,12 @@ export interface OptimizerStartPayload {
   batchSize?: number;
   /** Stop once this many strategies pass every robustness gate (1–10, default 3); 0 = run the full budget. */
   robustTarget?: number;
+  /**
+   * "Test my own strategy": backtest this one hand-built strategy instead of searching. It must be
+   * built from `hypothesis`'s building blocks (see `editManualGenome` in `engine/genome.ts`); it is
+   * scored exactly like a found strategy and counts as ONE trial on the data window.
+   */
+  manualGenome?: StrategyGenome;
 }
 
 export type WorkerRequest =
@@ -746,7 +752,8 @@ export interface ProgressSnapshot {
  * window-budget – the data window's cumulative trial budget is spent;
  * exhausted     – the hypothesis's search space yields no new strategies.
  */
-export type StopReason = 'stopped' | 'target' | 'budget' | 'window-budget' | 'exhausted';
+/** Why a run ended. `manual`: a hand-built strategy was backtested (no search). */
+export type StopReason = 'stopped' | 'target' | 'budget' | 'window-budget' | 'exhausted' | 'manual';
 
 /**
  * The robustness gates a candidate must ALL pass to count towards the run's target. They use the
@@ -787,7 +794,14 @@ export type WorkerResponse =
   | ({ type: 'progress' } & ProgressSnapshot)
   | { type: 'leaderboard'; iteration: number; strategies: StrategyResult[] }
   /** The run has ended. The holdout stays sealed until the user locks one strategy (see `lock`). */
-  | ({ type: 'done'; reason: StopReason; strategies: StrategyResult[]; benchmark: BenchmarkResult } & ProgressSnapshot)
+  | ({
+      type: 'done';
+      reason: StopReason;
+      strategies: StrategyResult[];
+      benchmark: BenchmarkResult;
+      /** Manual runs: why the tested strategy differs from the one submitted (values snapped to this data's limits). */
+      notice?: string;
+    } & ProgressSnapshot)
   /** `verdict` is null for every strategy except the locked one. */
   | { type: 'analysis'; strategyId: string; report: RobustnessReport; verdict: Verdict | null }
   /** The locked strategy with its holdout, robustness report and verdict, plus the Buy & Hold holdout. */

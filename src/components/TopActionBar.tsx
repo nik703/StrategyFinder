@@ -30,6 +30,8 @@ interface TopActionBarProps {
   status: EngineStatus;
   /** Title of the preset the settings match, or null for a custom setup. */
   presetTitle: string | null;
+  /** search – the run finds strategies; manual – it backtests the Strategy Builder's strategy. */
+  runMode?: 'search' | 'manual';
   onRun: () => void;
   onStop: () => void;
   /** Why a run cannot start (the data window's trial budget is spent), or null. */
@@ -168,7 +170,19 @@ function ResetButton({ running, onReset }: { running: boolean; onReset: () => vo
   );
 }
 
-export default function TopActionBar({ status, presetTitle, onRun, onStop, runBlocked, budget, onExtendBudget, onReset, stage }: TopActionBarProps): JSX.Element {
+export default function TopActionBar({
+  status,
+  presetTitle,
+  runMode = 'search',
+  onRun,
+  onStop,
+  runBlocked,
+  budget,
+  onExtendBudget,
+  onReset,
+  stage,
+}: TopActionBarProps): JSX.Element {
+  const manual = runMode === 'manual';
   const busy = status === 'loading' || status === 'optimizing';
   return (
     <header className="sticky top-0 z-30 -mx-4 border-b border-border bg-background/90 px-4 py-2.5 backdrop-blur sm:-mx-6 sm:px-6">
@@ -194,14 +208,23 @@ export default function TopActionBar({ status, presetTitle, onRun, onStop, runBl
               size="lg"
               onClick={onRun}
               disabled={runBlocked !== null}
-              title={runBlocked ?? `Start a discovery scan with ${presetTitle ? `the "${presetTitle}" preset` : 'the current custom settings'}`}
+              title={
+                runBlocked ??
+                (manual
+                  ? 'Backtest the strategy from the Strategy Builder with the same checks as a found strategy'
+                  : `Start a discovery scan with ${presetTitle ? `the "${presetTitle}" preset` : 'the current custom settings'}`)
+              }
               className="h-10 px-5 font-semibold"
             >
-              <Play className="fill-current" /> 1-Click Run
+              <Play className="fill-current" /> {manual ? 'Backtest my strategy' : '1-Click Run'}
             </Button>
           )}
           <span className="max-w-[220px] truncate text-xs text-muted-foreground" title={presetTitle ?? 'Custom settings'}>
-            {presetTitle ? (
+            {manual ? (
+              <>
+                Testing: <span className="text-secondary-foreground">your own strategy</span>
+              </>
+            ) : presetTitle ? (
               <>
                 Preset: <span className="text-secondary-foreground">{presetTitle}</span>
               </>

@@ -20,6 +20,7 @@ import StrategyWorkbench, { type CrossMarketState } from './components/StrategyW
 import TelemetryStrip from './components/TelemetryStrip';
 import TopActionBar from './components/TopActionBar';
 import { Panel, StepHeader } from './components/common';
+import { manualGenomeFor } from './lib/manualStrategy';
 import { buildDataset } from './data/basket';
 import { loadMarketData } from './data/marketData';
 import {
@@ -122,6 +123,8 @@ export default function App(): JSX.Element {
   const [pendingAnalyses, setPendingAnalyses] = useState<Record<string, boolean>>({});
   /** Why the last run ended. */
   const [stopReason, setStopReason] = useState<StopReason | null>(null);
+  /** Manual runs: what the worker had to adjust in the hand-built strategy to fit the loaded data. */
+  const [runNotice, setRunNotice] = useState<string | null>(null);
   /** Bumped whenever this tab writes the trial ledger, so the budget meter re-reads it. */
   const [ledgerVersion, setLedgerVersion] = useState(0);
   /** When this run's trials were last written to the ledger. */
@@ -191,6 +194,7 @@ export default function App(): JSX.Element {
     setLockedId(null);
     setLockPending(false);
     setStopReason(null);
+    setRunNotice(null);
   }, []);
 
   /** Progress arrives every 25 iterations (hundreds of times per second on fast data) – paint at most once per frame. */
@@ -230,7 +234,8 @@ export default function App(): JSX.Element {
           setLeaderboard(message.strategies);
           break;
         case 'done': {
-          const { type: _type, reason, strategies, benchmark: finalBenchmark, ...snapshot } = message;
+          const { type: _type, reason, strategies, benchmark: finalBenchmark, notice, ...snapshot } = message;
+          setRunNotice(notice ?? null);
           if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
           frameRef.current = null;
           pendingProgress.current = null;
@@ -321,6 +326,13 @@ export default function App(): JSX.Element {
       setError(pool.error);
       return;
     }
+    // "Test my own strategy": exactly the genome the Strategy Builder shows.
+    const manualGenome = config.runMode === 'manual' ? manualGenomeFor(config) : null;
+    if (config.runMode === 'manual' && manualGenome === null) {
+      setError('Build a strategy in the Strategy Builder first: this market idea needs a longer history for its slow trend filter.');
+      return;
+    }
+    const hypothesis = manualGenome?.hypothesis ?? config.hypothesis;
     // Remember the custom tickers of this run so they never have to be typed again.
     saveTickers(assets.components.map((component) => component.symbol));
     disposeWorker();
@@ -363,8 +375,8 @@ export default function App(): JSX.Element {
         interval: config.interval,
         range: config.range,
         settings,
-        maxEvaluations: Math.min(config.maxEvaluations, MAX_RUN_EVALUATIONS, limit - prior.count),
-        hypothesis: config.hypothesis,
+        maxEvaluations: manualGenome ? 1 : Math.min(config.maxEvaluations, MAX_RUN_EVALUATIONS, limit - prior.count),
+        hypothesis,
         runId: ledgerRunId,
         trialWindow,
         priorTrials: prior,
@@ -381,6 +393,7 @@ export default function App(): JSX.Element {
         windowEnd: dataset.data.t[bars - 1],
         sources: dataset.sources,
         simulated: loaded.usedFallback,
+        manual: manualGenome !== null,
         fallbackReason: loaded.fallbackReason,
         notes: loaded.notes,
       };
@@ -402,7 +415,8 @@ export default function App(): JSX.Element {
       };
       // Evaluator pool: candidate strategies are scored on several cores. Each evaluator gets its
       // own copy of the data and talks to the optimiser directly over a MessageChannel.
-      const poolSize = evaluatorPoolSize();
+      // One hand-built strategy needs no evaluator pool.
+      const poolSize = manualGenome ? 0 : evaluatorPoolSize();
       const ports: MessagePort[] = [];
       const budgetBytes = Math.max(64, Math.floor(512 / Math.max(1, poolSize))) * 1024 * 1024;
       for (let w = 0; w < poolSize; w++) {
@@ -426,9 +440,10 @@ export default function App(): JSX.Element {
         payload: {
           datasets,
           settings,
-          hypothesis: config.hypothesis,
-          maxEvaluations: config.maxEvaluations,
-          robustTarget: config.robustTarget,
+          hypothesis,
+          maxEvaluations: manualGenome ? 1 : config.maxEvaluations,
+          robustTarget: manualGenome ? 1 : config.robustTarget,
+          ...(manualGenome ? { manualGenome } : {}),
           priorTrials: { count: prior.count, mean: prior.mean, m2: prior.m2 },
           windowBudget: limit,
           ports,
@@ -632,6 +647,7 @@ export default function App(): JSX.Element {
         <TopActionBar
           status={status}
           presetTitle={preset?.title ?? null}
+          runMode={config.runMode}
           onRun={() => void start()}
           onStop={stop}
           runBlocked={budgetBlocked}
@@ -671,6 +687,13 @@ export default function App(): JSX.Element {
             <Button variant="ghost" size="icon-xs" onClick={() => setError(null)} aria-label="Dismiss error" className="absolute top-2 right-2 hover:bg-down/20">
               <X />
             </Button>
+          </Alert>
+        )}
+
+        {runNotice && (
+          <Alert role="status" className="border-primary/40 bg-primary/10">
+            <Info />
+            <AlertDescription className="text-secondary-foreground">{runNotice}</AlertDescription>
           </Alert>
         )}
 

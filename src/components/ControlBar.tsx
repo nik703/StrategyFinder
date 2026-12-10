@@ -50,6 +50,7 @@ import {
 } from '@/types/trading';
 import { FieldLabel, NumberField, Panel, Segmented, SelectField, SliderField, StepHeader, type ChoiceOption } from './common';
 import PresetCards from './PresetCards';
+import StrategyBuilder from './StrategyBuilder';
 
 interface ControlBarProps {
   config: RunConfig;
@@ -274,14 +275,17 @@ function setupSummary(config: RunConfig): string[] {
         ? config.symbol
         : `Basket ${describeAllocation(normalizeWeights(config.basket.filter((row) => row.symbol.trim() !== '')))}`;
   const sizing = config.sizingMode === 'full' ? '100% of equity' : `${config.riskPct}% risk / trade`;
+  const manual = config.runMode === 'manual';
   return [
     assets,
     `${config.interval} · ${config.range}`,
     TRADE_MODE_LABEL[config.tradeMode],
-    HYPOTHESES[config.hypothesis].label,
+    ...(manual ? [] : [HYPOTHESES[config.hypothesis].label]),
     `${config.feePct}% fee + ${config.slippagePct}% / ${config.slippageAtrMult}×ATR slippage`,
     sizing,
-    `${config.maxEvaluations.toLocaleString('en-US')} evals · stop after ${config.robustTarget > 0 ? `${config.robustTarget} robust` : 'the full budget'}`,
+    ...(manual
+      ? []
+      : [`${config.maxEvaluations.toLocaleString('en-US')} evals · stop after ${config.robustTarget > 0 ? `${config.robustTarget} robust` : 'the full budget'}`]),
   ];
 }
 
@@ -307,6 +311,7 @@ export default function ControlBar({ config, onChange, savedTickers, onSaveTicke
 
   const [advanced, setAdvanced] = useState(false);
   const hypothesis = HYPOTHESES[config.hypothesis];
+  const manual = config.runMode === 'manual';
 
   return (
     <Panel className="p-4">
@@ -318,12 +323,32 @@ export default function ControlBar({ config, onChange, savedTickers, onSaveTicke
 
       <StepHeader
         step={1}
-        title="Presets"
-        hint="One click sets the assets, timeframe, costs, direction and stop / target ranges. Press 1-Click Run in the top bar to scan."
-      />
+        title={manual ? 'Market & your strategy' : 'Presets'}
+        hint={
+          manual
+            ? 'A preset sets the market, timeframe and costs; build your strategy below and press Backtest in the top bar.'
+            : 'One click sets the assets, timeframe, costs, direction and stop / target ranges. Press 1-Click Run in the top bar to scan.'
+        }
+      >
+        <Segmented<RunConfig['runMode']>
+          ariaLabel="What to run"
+          options={[
+            { value: 'search', label: 'Find a strategy', title: 'Search for strategies that pass every robustness check' },
+            { value: 'manual', label: 'Test my own strategy', title: 'Backtest one strategy you build yourself, with the same checks' },
+          ]}
+          value={config.runMode}
+          onChange={(runMode) => onChange({ runMode })}
+          disabled={busy}
+        />
+      </StepHeader>
       <div className="mt-3">
         <PresetCards config={config} onApply={(preset) => onChange(preset.patch)} disabled={busy} />
       </div>
+      {manual && (
+        <div className="mt-4">
+          <StrategyBuilder config={config} onChange={onChange} disabled={busy} />
+        </div>
+      )}
 
       <Separator className="mt-4" />
       <Collapsible open={advanced} onOpenChange={setAdvanced} className="pt-3">
@@ -428,8 +453,9 @@ export default function ControlBar({ config, onChange, savedTickers, onSaveTicke
             )}
           </Group>
 
-          <Separator />
-          <Group title="Market hypothesis">
+          {!manual && <Separator />}
+          {!manual && (
+            <Group title="Market hypothesis">
             <SelectField
               label="Hypothesis"
               value={config.hypothesis}
@@ -443,7 +469,8 @@ export default function ControlBar({ config, onChange, savedTickers, onSaveTicke
               <span className="text-secondary-foreground">Entry trigger:</span> {hypothesis.trigger} <span className="text-secondary-foreground">Filter:</span>{' '}
               {hypothesis.filter} <span className="text-secondary-foreground">{MODE_NOTE[config.tradeMode]}</span>
             </p>
-          </Group>
+            </Group>
+          )}
 
           <Separator />
           <Group title="Costs & position sizing">
@@ -529,7 +556,9 @@ export default function ControlBar({ config, onChange, savedTickers, onSaveTicke
           </Group>
 
           <Separator />
-          <Group title="Search">
+          <Group title={manual ? 'Parameters' : 'Search'}>
+            {!manual && (
+              <>
             <div title={`Strategies this run may evaluate. Every evaluation raises the luck hurdle; a data window allows ${WINDOW_TRIAL_BUDGET.toLocaleString('en-US')} across all runs by default (extendable).`}>
               <NumberField
                 label="Evaluations / run"
@@ -552,6 +581,8 @@ export default function ControlBar({ config, onChange, savedTickers, onSaveTicke
                 triggerClassName="min-w-[180px]"
               />
             </div>
+              </>
+            )}
             <SelectField label="EMA / SMA lengths" value={config.maPeriods} options={MA_PERIOD_OPTIONS} onChange={(maPeriods) => onChange({ maPeriods })} disabled={busy} />
           </Group>
         </CollapsibleContent>

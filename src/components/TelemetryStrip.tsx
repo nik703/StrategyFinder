@@ -42,6 +42,7 @@ const STOP_LABEL: Record<StopReason, string> = {
   budget: 'Run budget used',
   'window-budget': 'Window budget spent',
   exhausted: 'Search space exhausted',
+  manual: 'Your strategy tested',
 };
 
 const STATUS: Record<EngineStatus, { label: string; className: string; icon: ReactNode }> = {

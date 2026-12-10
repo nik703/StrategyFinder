@@ -1155,9 +1155,14 @@ interface Handle {
   grid: readonly number[];
   /** Every-integer axis (EMA / SMA lengths in 'integer' mode). */
   fine: boolean;
+  /** The part of the strategy the number belongs to (for the builder UI). */
+  group: ParameterGroup;
   get: () => number;
   set: (value: number) => void;
 }
+
+/** The part of a strategy a tunable number belongs to. */
+export type ParameterGroup = 'trigger' | 'filter' | 'short' | 'exit' | 'time';
 
 /** Handles for every tunable number of `g`. They read and write `g` in place. */
 function parameterHandles(g: StrategyGenome, limits: GenomeLimits): Handle[] {
@@ -1170,6 +1175,7 @@ function parameterHandles(g: StrategyGenome, limits: GenomeLimits): Handle[] {
         label: parameterLabel(c, key, index),
         grid,
         fine: fine === true,
+        group: index === 0 ? 'trigger' : 'filter',
         get: () => fields[key] as number,
         set: (v) => (fields[key] = v),
       });
@@ -1185,6 +1191,7 @@ function parameterHandles(g: StrategyGenome, limits: GenomeLimits): Handle[] {
         label: `Short ${parameterLabel(shortRegime, key, 1).replace(/^Regime /, 'regime ')}`,
         grid,
         fine: fine === true,
+        group: 'short',
         get: () => fields[key] as number,
         set: (v) => (fields[key] = v),
       });
@@ -1193,22 +1200,23 @@ function parameterHandles(g: StrategyGenome, limits: GenomeLimits): Handle[] {
   const exit = g.exit;
   if (exit.mode === 'static') {
     const grids = staticGrids(limits);
-    handles.push({ label: 'Stop loss %', grid: grids.stopLossPct, fine: false, get: () => exit.stopLossPct, set: (v) => (exit.stopLossPct = v) });
-    handles.push({ label: 'Take profit %', grid: grids.takeProfitPct, fine: false, get: () => exit.takeProfitPct, set: (v) => (exit.takeProfitPct = v) });
+    handles.push({ label: 'Stop loss %', grid: grids.stopLossPct, fine: false, group: 'exit', get: () => exit.stopLossPct, set: (v) => (exit.stopLossPct = v) });
+    handles.push({ label: 'Take profit %', grid: grids.takeProfitPct, fine: false, group: 'exit', get: () => exit.takeProfitPct, set: (v) => (exit.takeProfitPct = v) });
   } else {
-    handles.push({ label: 'Stop × ATR', grid: GRIDS.stopAtrMult, fine: false, get: () => exit.stopAtrMult, set: (v) => (exit.stopAtrMult = v) });
+    handles.push({ label: 'Stop × ATR', grid: GRIDS.stopAtrMult, fine: false, group: 'exit', get: () => exit.stopAtrMult, set: (v) => (exit.stopAtrMult = v) });
     if (exit.takeProfitAtrMult !== null) {
       handles.push({
         label: 'Target × ATR',
         grid: GRIDS.takeProfitAtrMult,
         fine: false,
+        group: 'exit',
         get: () => exit.takeProfitAtrMult as number,
         set: (v) => (exit.takeProfitAtrMult = v),
       });
     }
   }
   if (g.maxBarsInTrade !== null) {
-    handles.push({ label: 'Time stop (candles)', grid: TIME_STOP_GRID, fine: false, get: () => g.maxBarsInTrade as number, set: (v) => (g.maxBarsInTrade = v) });
+    handles.push({ label: 'Time stop (candles)', grid: TIME_STOP_GRID, fine: false, group: 'time', get: () => g.maxBarsInTrade as number, set: (v) => (g.maxBarsInTrade = v) });
   }
   return handles;
 }
@@ -1789,4 +1797,169 @@ export function genomeNiche(g: StrategyGenome): string {
       : `D${g.exit.trailing ? 't' : ''}${g.exit.takeProfitAtrMult !== null ? 'p' : ''}${g.exit.reversalExit ? 'r' : ''}`) +
     (g.exit.breakeven ? 'b' : '');
   return `${g.hypothesis ?? g.archetype}|${families.join('+')}|${trigger}|${exit}${g.maxBarsInTrade === null ? '' : 'T'}`;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Hand-built strategies ("Test my own strategy")                            */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * A hand-built strategy uses exactly the vocabulary of the search: one of a hypothesis's entry
+ * triggers, at most one of its filters, an exit design and an optional time stop, every number on
+ * its grid. That keeps it comparable with found strategies – the same parameter cap, the same
+ * neighbourhood and stability checks, the same Pine Script export. Nothing here changes how a
+ * strategy is scored; these helpers only build and edit genomes for the builder UI.
+ */
+
+/** Plain-English names of the entry building blocks. */
+const PRIMITIVE_LABEL: Record<PrimitiveId, string> = {
+  MA_CROSS: 'Moving-average crossover',
+  PRICE_MA_CROSS: 'Close crosses above a moving average',
+  DONCHIAN_BREAKOUT: 'Donchian channel breakout',
+  MACD_CROSS: 'MACD crosses above its signal line',
+  BB_BREAKOUT: 'Close breaks above the upper Bollinger band',
+  RSI_REJECTION: 'RSI crosses back above an oversold level',
+  BB_REJECTION: 'Close back above the lower Bollinger band',
+  KC_BREAKOUT: 'Close breaks above the upper Keltner channel',
+  KC_REJECTION: 'Close back above the lower Keltner channel',
+  SQUEEZE_RELEASE: 'Squeeze release (Bollinger leaves Keltner, upwards)',
+  RANGE_EXPANSION: 'Wide-range up candle (ATR range expansion)',
+  MA_PULLBACK: 'Pullback that holds a short moving average',
+  ABOVE_SLOW_MA: 'Close above a slow moving average',
+  SLOW_MA_RISING: 'Slow moving average rising',
+  BELOW_SLOW_MA: 'Close below a slow moving average',
+  SLOW_MA_FALLING: 'Slow moving average falling',
+  ADX_TRENDING: 'ADX above a level (market is trending)',
+  ADX_RANGING: 'ADX below a level (no trend)',
+  VOLUME_SURGE: 'Volume above its average',
+};
+
+/** One entry building block the builder offers. */
+export interface BuilderPart {
+  id: string;
+  label: string;
+  /** Template condition with default numbers (snapped onto the grids by `normalizeGenome`). */
+  condition: Condition;
+}
+
+function builderPart(id: PrimitiveId, limits: GenomeLimits): BuilderPart | null {
+  const condition = PRIMITIVES[id].template(limits);
+  return condition ? { id, label: PRIMITIVE_LABEL[id], condition } : null;
+}
+
+/** The entry triggers hypothesis `h` allows on data with these limits. */
+export function builderTriggers(h: Hypothesis, limits: GenomeLimits): BuilderPart[] {
+  return SLOTS[h].triggers.map((id) => builderPart(id, limits)).filter((part): part is BuilderPart => part !== null);
+}
+
+/**
+ * The filters that can go with `trigger` in hypothesis `h` – the hypothesis's regime and
+ * confirmation filters, minus those from the trigger's own indicator family (see `conformsTo`).
+ */
+export function builderFilters(h: Hypothesis, trigger: Condition, mode: TradeMode, limits: GenomeLimits): BuilderPart[] {
+  const out: BuilderPart[] = [];
+  for (const id of [...SLOTS[h].regimes, ...SLOTS[h].confirms]) {
+    const part = builderPart(id, limits);
+    if (!part) continue;
+    const probe = normalizeGenome(
+      { archetype: HYPOTHESES[h].archetype, hypothesis: h, longEntry: { logic: 'AND', conditions: [trigger, part.condition] }, shortEntry: null, exit: DEFAULT_MANUAL_EXIT, maxBarsInTrade: null },
+      mode,
+      limits,
+    );
+    if (probe.longEntry.conditions.length === 2 && conformsTo(probe, limits)) out.push(part);
+  }
+  return out;
+}
+
+/** Which building block a condition is (its trigger or filter id in `h`), or null. */
+export function builderPartId(c: Condition, h: Hypothesis, slot: 'trigger' | 'filter', limits: GenomeLimits): string | null {
+  return slot === 'trigger' ? slotPrimitive(c, SLOTS[h].triggers, limits) : slotPrimitive(c, [...SLOTS[h].regimes, ...SLOTS[h].confirms], limits);
+}
+
+/** The builder's starting exit: a 2 × ATR stop and a 4 × ATR target. */
+const DEFAULT_MANUAL_EXIT: ExitGene = {
+  mode: 'dynamic',
+  atrPeriod: FIXED_ATR_PERIOD,
+  stopAtrMult: 2,
+  trailing: false,
+  takeProfitAtrMult: 4,
+  reversalExit: false,
+  longExit: null,
+  shortExit: null,
+  breakeven: false,
+};
+
+/** A starting point for the builder: the hypothesis's first trigger (and its first filter when one is required). */
+export function defaultManualGenome(h: Hypothesis, mode: TradeMode, limits: GenomeLimits): StrategyGenome | null {
+  const trigger = builderTriggers(h, limits)[0];
+  if (!trigger) return null;
+  const conditions: Condition[] = [trigger.condition];
+  if (HYPOTHESES[h].filterRequired) {
+    const filter = builderFilters(h, trigger.condition, mode, limits)[0];
+    if (!filter) return null;
+    conditions.push(filter.condition);
+  }
+  return normalizeGenome(
+    { archetype: HYPOTHESES[h].archetype, hypothesis: h, longEntry: { logic: 'AND', conditions }, shortEntry: null, exit: { ...DEFAULT_MANUAL_EXIT }, maxBarsInTrade: null },
+    mode,
+    limits,
+  );
+}
+
+/** One tunable number of a hand-built strategy, with every value it may take. */
+export interface BuilderParameter {
+  /** Index for `withParameterValues`. */
+  index: number;
+  label: string;
+  options: readonly number[];
+  value: number;
+  /** Every integer in range (a fine moving-average length): edit as a number, not from a list. */
+  fine: boolean;
+  group: ParameterGroup;
+}
+
+/** Every tunable number of `g`, each with its full grid (every integer on a fine moving-average axis). */
+export function builderParameters(g: StrategyGenome, limits: GenomeLimits): BuilderParameter[] {
+  return parameterHandles(cloneGenome(g), limits).map((h, index) => ({ index, label: h.label, options: h.grid, value: h.get(), fine: h.fine, group: h.group }));
+}
+
+/** The parameter cap of a genome: `MAX_PARAMETERS`, plus one for an Asymmetric short regime filter. */
+export function parameterCap(g: StrategyGenome): number {
+  return MAX_PARAMETERS + (g.shortRegime ? 1 : 0);
+}
+
+/** Outcome of a builder edit. */
+export type ManualEdit =
+  | { ok: true; genome: StrategyGenome; adjusted: boolean }
+  | { ok: false; reason: string };
+
+/**
+ * Apply `edit` to a copy of `g` and normalise it. Refused when it would exceed the parameter cap
+ * (normalisation would otherwise silently drop the time stop or the filter) or break the
+ * hypothesis's rules. `adjusted` is true when normalisation changed something the edit asked for
+ * (for example a trailing stop that needs a wider target).
+ */
+export function editManualGenome(g: StrategyGenome, mode: TradeMode, limits: GenomeLimits, edit: (draft: StrategyGenome) => void): ManualEdit {
+  const draft = cloneGenome(g);
+  edit(draft);
+  const parameters = countParameters(draft, limits);
+  const cap = parameterCap(draft);
+  if (parameters > cap) {
+    return { ok: false, reason: `That would make ${parameters} tunable values; the limit is ${cap}. Remove the filter or the time stop first, or pick simpler exits.` };
+  }
+  const genome = normalizeGenome(draft, mode, limits);
+  if (!conformsTo(genome, limits)) {
+    return { ok: false, reason: `That combination is not one ${HYPOTHESES[g.hypothesis ?? 'TREND_FOLLOWING'].label.toLowerCase()} strategy the engine can test.` };
+  }
+  return { ok: true, genome, adjusted: manualShape(draft) !== manualShape(genome) };
+}
+
+/** What the user set in a hand-built genome (the derived parts left out), for spotting normalisation changes. */
+function manualShape(g: StrategyGenome): string {
+  const e = g.exit;
+  const exit =
+    e.mode === 'static'
+      ? `S:${e.stopLossPct}:${e.takeProfitPct}`
+      : `D:${e.stopAtrMult}:${e.takeProfitAtrMult ?? 'x'}:${e.trailing ? 1 : 0}:${e.reversalExit ? 1 : 0}`;
+  return `${g.longEntry.conditions.map(conditionKey).join(';')}|${exit}:${e.breakeven === true ? 1 : 0}|${g.maxBarsInTrade ?? 'x'}`;
 }

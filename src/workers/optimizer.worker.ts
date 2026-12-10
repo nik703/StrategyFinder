@@ -61,6 +61,7 @@ import {
   type PortLike,
 } from '../engine/evaluation';
 import {
+  conformsTo,
   countParameters,
   crossoverGenomes,
   genomeNiche,
@@ -69,6 +70,7 @@ import {
   hypothesisUnsupported,
   mulberry32,
   mutateGenome,
+  normalizeGenome,
   parameterAxes,
   randomGenome,
   repairGenome,
@@ -859,7 +861,8 @@ async function run(payload: OptimizerStartPayload, token: number): Promise<void>
   const pool = new EvaluatorPool(payload.ports ?? []);
   activePool = pool;
 
-  const hypothesis = payload.hypothesis;
+  // A hand-built strategy carries its own hypothesis: the building blocks it was made from.
+  const hypothesis = payload.manualGenome?.hypothesis ?? payload.hypothesis;
   if (!hypothesis || !HYPOTHESIS_IDS.includes(hypothesis)) throw new Error('A run needs a market hypothesis to test.');
   const ctx = createContext(payload.datasets, settings, INDICATOR_BUDGET_BYTES);
   const unsupported = hypothesisUnsupported(hypothesis, ctx.limits);
@@ -1252,13 +1255,13 @@ async function run(payload: OptimizerStartPayload, token: number): Promise<void>
     scope.postMessage({ type: 'progress', ...snapshot() });
   };
 
-  const finish = (reason: StopReason): void => {
+  const finish = (reason: StopReason, notice?: string): void => {
     pool.close();
     // The search is over, but the holdout stays sealed: the user locks ONE strategy to reveal it.
     rescoreBoard(s);
     s.finished = true;
     const strategies = reportedEntries(s).map((entry) => entry.result);
-    scope.postMessage({ type: 'done', reason, strategies, benchmark: sealedBenchmark(s), ...snapshot() });
+    scope.postMessage({ type: 'done', reason, strategies, benchmark: sealedBenchmark(s), ...snapshot(), ...(notice ? { notice } : {}) });
   };
 
   /** Why the run must end now, or null to carry on. */
@@ -1270,6 +1273,61 @@ async function run(payload: OptimizerStartPayload, token: number): Promise<void>
     if (sinceNew >= EXHAUSTION_LIMIT) return 'exhausted';
     return null;
   };
+
+  if (payload.manualGenome) {
+    runManual(payload.manualGenome);
+    return;
+  }
+
+  /**
+   * "Test my own strategy": score the one hand-built strategy exactly like a found one – the same
+   * backtest, gates, neighbourhood, Monte Carlo summary and deflated Sharpe – and end the run. It is
+   * one trial on the data window, so repeated tweaking raises the luck hurdle like a search would.
+   */
+  function runManual(submitted: StrategyGenome): void {
+    pool.close();
+    const genome = normalizeGenome(submitted, mode, limits);
+    if (!conformsTo(genome, limits)) {
+      throw new Error(
+        `This strategy cannot be tested on this data: it is not a valid ${HYPOTHESES[hypothesis].label.toLowerCase()} setup here ` +
+          '(the history may be too short for its slow filter, or the data has no volume for a volume filter).',
+      );
+    }
+    const notice =
+      genomeSignature(genome) !== genomeSignature(submitted)
+        ? 'Some values were adjusted to fit this data (for example a lookback longer than the history allows). The Rules tab shows exactly what was tested.'
+        : undefined;
+    iteration = 1;
+    const evaluated = evaluateCandidate(s, genome, -Infinity);
+    if (evaluated.skip === 'inactive' || !evaluated.complete) {
+      throw new Error('This strategy never traded on this data: its entry conditions never lined up. Try other settings, a longer history or another market.');
+    }
+    const { scores, tradeHash } = evaluated;
+    const primaryMetrics = scores[0].metrics;
+    s.trials.push(primaryMetrics.validation.sharpeRaw);
+    s.runTrials.push(primaryMetrics.validation.sharpeRaw * annualiser);
+    evaluations = 1;
+    rescoreBoard(s);
+    const neighbours = evaluated.neighbours ?? scoreNeighbours(s, genome);
+    const { fitness, dsr } = rankFitness(s, scores, neighbours);
+    const fingerprint = tradeHash ?? genomeSignature(genome);
+    const checks = robustChecks(s, scores, dsr, neighbours);
+    const funnel = s.funnel;
+    funnel.scored = 1;
+    funnel.trades = isUndersampled(scores) ? 0 : 1;
+    funnel.validation = checks.validation ? 1 : 0;
+    funnel.folds = checks.folds ? 1 : 0;
+    funnel.dsr = dsr >= ROBUST_MIN_DSR ? 1 : 0;
+    funnel.neighboursChecked = 1;
+    funnel.neighbours = checks.neighbours ? 1 : 0;
+    if (isUndersampled(scores)) s.undersampled = 1;
+    const entry = buildEntry(genome, { ...evaluated, dsr }, fitness, neighbours, fingerprint, checks);
+    entry.result.id = 'Custom-1';
+    board.push(entry);
+    if (checks.passed) s.robust.set(fingerprint, entry);
+    postProgress();
+    finish('manual', notice);
+  }
 
   for (;;) {
     // The selection-bias hurdle and the leaderboard floor are frozen for the round, so every

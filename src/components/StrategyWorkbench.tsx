@@ -373,8 +373,14 @@ export default function StrategyWorkbench({
       <CardHeader className="border-b px-5 py-4">
         <StepHeader step={4} title={`Strategy workbench · ${strategy.id}`} hint="Everything about the selected strategy – from the verdict to the TradingView script.">
           <div className="flex flex-wrap items-center gap-2">
-            {rank !== null ? <Pill tone="accent">Rank #{rank}</Pill> : <Pill>No longer in Top 25</Pill>}
-            {pinned ? (
+            {context.manual ? (
+              <Pill tone="accent">Your strategy</Pill>
+            ) : rank !== null ? (
+              <Pill tone="accent">Rank #{rank}</Pill>
+            ) : (
+              <Pill>No longer in Top 25</Pill>
+            )}
+            {context.manual ? null : pinned ? (
               <Button variant="outline" size="sm" onClick={onFollowBest} title="Stop inspecting the clicked strategy and follow the current #1">
                 <Pin /> Follow #1
               </Button>
@@ -392,7 +398,7 @@ export default function StrategyWorkbench({
           <Pill>{strategy.params} params</Pill>
           {verdict !== null && <VerdictPill verdict={verdict} />}
           <span className="num ml-1 truncate text-xs text-muted-foreground">
-            {context.venue} · {context.interval} candles · {fmtDate(context.windowStart)} → {fmtDate(context.windowEnd)} · found at iteration {fmtInt(strategy.foundAt)}
+            {context.venue} · {context.interval} candles · {fmtDate(context.windowStart)} → {fmtDate(context.windowEnd)} · {context.manual ? 'hand-built' : `found at iteration ${fmtInt(strategy.foundAt)}`}
           </span>
         </div>
       </CardHeader>
@@ -476,7 +482,7 @@ export default function StrategyWorkbench({
                   ))}
                 </div>
                 <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
-                  {fmtInt(trials)} strategies have been tried on this data window (all runs). Figures cover train + validation – the 80% of history the
+                  {fmtInt(trials)} {trials === 1 ? 'strategy has' : 'strategies have'} been tried on this data window (all runs). Figures cover train + validation – the 80% of history the
                   search optimised on – unless marked holdout. In-sample ROI {fmtPct(strategy.search.roi, true)}, {fmtPct(strategy.alpha, true)} vs. Buy
                   &amp; Hold.
                 </p>

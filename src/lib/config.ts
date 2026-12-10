@@ -1,6 +1,7 @@
 /** UI-level run configuration and the immutable context captured when a run starts. */
 
 import { normalizeWeights, TICKER_PATTERN } from '../data/basket';
+import type { GenomeLimits } from '../engine/genome';
 import type { HoldoutWindow } from './holdoutLog';
 import { PRESETS } from './presets';
 import type { TrialWindow } from './trialLedger';
@@ -15,6 +16,7 @@ import type {
   Interval,
   TradeMode,
   MaPeriodSearch,
+  StrategyGenome,
 } from '../types/trading';
 
 export const PRESET_TICKERS = ['BTC-USD', 'ETH-USD', 'SOL-USD', 'SPY', 'NVDA', 'AAPL'] as const;
@@ -66,7 +68,13 @@ export interface RunConfig {
   borrowPctYear: number;
   /** Fine-tune EMA / SMA lengths over every integer, or only the coarse grid. */
   maPeriods: MaPeriodSearch;
+  /** search – find strategies (the default) · manual – backtest the strategy built in the Strategy Builder. */
+  runMode: RunMode;
+  /** The Strategy Builder's strategy (null = start from the hypothesis's default). */
+  manualGenome: StrategyGenome | null;
 }
+
+export type RunMode = 'search' | 'manual';
 
 /** Most assets an asset pool may hold. */
 export const MAX_POOL_ASSETS = 8;
@@ -120,6 +128,8 @@ export const DEFAULT_CONFIG: RunConfig = {
   borrowPctYear: DEFAULT_BORROW_PCT_YEAR,
   // Every EMA / SMA length is tried; the plateau check still looks a ×√2 step away (see genome.ts).
   maPeriods: 'integer',
+  runMode: 'search',
+  manualGenome: null,
   ...PRESETS[0].patch,
 };
 
@@ -202,6 +212,22 @@ export function financingFor(config: RunConfig): Financing {
 }
 
 const MS_PER_YEAR = 365.25 * 86_400_000;
+const STOCK_SESSION_MS = 6.5 * 3_600_000;
+
+/**
+ * Search-space limits the Strategy Builder offers before any data is loaded, estimated from the
+ * timeframe and history: crypto trades around the clock, stocks about 252 sessions of 6.5 hours a
+ * year. The worker applies the real limits of the loaded data and reports any value it had to
+ * adjust.
+ */
+export function builderLimits(config: RunConfig): GenomeLimits {
+  const barMs = INTERVAL_MS[config.interval];
+  const years = config.range === '1y' ? 1 : config.range === '2y' ? 2 : 5;
+  const barsPerYear = tradesCrypto(config) ? MS_PER_YEAR / barMs : barMs >= 86_400_000 ? 252 : 252 * Math.max(1, Math.floor(STOCK_SESSION_MS / barMs));
+  // Same rule as the engine: lookbacks warm up within a third of the training segment (the first 60%).
+  const maxLookback = Math.max(30, Math.min(200, Math.floor((years * barsPerYear * 0.6) / 3)));
+  return { maxLookback, hasVolume: true, barMs, maPeriods: config.maPeriods };
+}
 
 export function settingsFrom(config: RunConfig): BacktestSettings {
   const financing = financingFor(config);
@@ -259,6 +285,8 @@ export interface RunContext {
   sources: DataSource[];
   /** True when the offline fallback generator supplied the candles. */
   simulated: boolean;
+  /** True for a "Test my own strategy" run: one hand-built strategy, no search. */
+  manual: boolean;
   fallbackReason: string | null;
   notes: string[];
 }
