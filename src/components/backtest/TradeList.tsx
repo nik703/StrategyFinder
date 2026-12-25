@@ -13,6 +13,7 @@ const PAGE = 50;
 export default function TradeList({ trades, intraday, onShow }: { trades: TradeRow[]; intraday: boolean; onShow: (trade: TradeRow) => void }): JSX.Element {
   const [shown, setShown] = useState(PAGE);
   useEffect(() => setShown(PAGE), [trades]);
+  const several = trades.some((trade) => trade.asset !== trades[0].asset);
   const when = intraday ? fmtDateTime : fmtDate;
   if (trades.length === 0) return <p className="text-sm text-muted-foreground">The entry rules never fired in these dates, so there are no trades.</p>;
   return (
@@ -21,6 +22,7 @@ export default function TradeList({ trades, intraday, onShow }: { trades: TradeR
         <TableHeader>
           <TableRow>
             <TableHead className="h-8">#</TableHead>
+            {several && <TableHead className="h-8">Ticker</TableHead>}
             <TableHead className="h-8">Direction</TableHead>
             <TableHead className="h-8">Entry</TableHead>
             <TableHead className="h-8 text-right">Entry price</TableHead>
@@ -29,7 +31,7 @@ export default function TradeList({ trades, intraday, onShow }: { trades: TradeR
             <TableHead className="h-8">Exit reason</TableHead>
             <TableHead className="h-8 text-right">Return</TableHead>
             <TableHead className="h-8 text-right">Profit / loss</TableHead>
-            <TableHead className="h-8 text-right">Account after</TableHead>
+            <TableHead className="h-8 text-right">Balance after</TableHead>
             <TableHead className="h-8 text-right">Candles</TableHead>
             <TableHead className="h-8" />
           </TableRow>
@@ -41,6 +43,7 @@ export default function TradeList({ trades, intraday, onShow }: { trades: TradeR
             .map((trade) => (
               <TableRow key={trade.n}>
                 <TableCell className="py-1.5 text-muted-foreground">{trade.n}</TableCell>
+                {several && <TableCell className="py-1.5">{trade.symbol}</TableCell>}
                 <TableCell className="py-1.5">{trade.dir === 1 ? 'Long' : 'Short'}</TableCell>
                 <TableCell className="py-1.5">{when(trade.entryTime)}</TableCell>
                 <TableCell className="py-1.5 text-right">{fmtPrice(trade.entryPrice)}</TableCell>

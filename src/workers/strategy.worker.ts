@@ -1,0 +1,48 @@
+/** Runs the slow jobs (tuning, walk-forward testing, sensitivity) away from the page. */
+
+import type { AccountAsset } from '../engine/account';
+import { IndicatorCache } from '../engine/indicators';
+import { combinations, nearbyResults, runGrid, walkForward, type Goal, type GridCell, type NearbyResult, type SettingRange, type TestPeriod, type WalkForwardResult } from '../engine/optimiser';
+import type { Strategy } from '../types/strategy';
+import type { BacktestSettings, OHLCV } from '../types/trading';
+
+interface JobBase {
+  assets: { symbol: string; data: OHLCV; settings: BacktestSettings }[];
+  strategy: Strategy;
+  period: TestPeriod;
+}
+export type StrategyJob = JobBase & ({ kind: 'nearby' } | { kind: 'optimise'; ranges: SettingRange[]; goal: Goal; steps: number });
+
+export interface OptimiseResult {
+  cells: GridCell[];
+  walk: WalkForwardResult;
+}
+export type JobMessage = { type: 'progress'; done: number } | { type: 'done'; result: NearbyResult[] | OptimiseResult } | { type: 'error'; message: string };
+
+/** Memory the indicators of all markets may use together. */
+const MEMORY = 256 * 1024 * 1024;
+
+const send = (message: JobMessage): void => self.postMessage(message);
+
+self.onmessage = ({ data: job }: MessageEvent<StrategyJob>): void => {
+  try {
+    const assets = job.assets.map(({ symbol, data, settings }): AccountAsset => ({ symbol, settings, ind: new IndicatorCache(data, MEMORY / job.assets.length) }));
+    if (job.kind === 'nearby') {
+      send({ type: 'done', result: nearbyResults(assets, job.strategy, job.period) });
+      return;
+    }
+    const total = combinations(job.ranges).length * (1 + job.steps);
+    let count = 0;
+    let reported = 0;
+    const onCell = (): void => {
+      count++;
+      if (performance.now() - reported < 100) return;
+      reported = performance.now();
+      send({ type: 'progress', done: count / total });
+    };
+    const cells = runGrid(assets, job.strategy, job.ranges, job.period, onCell);
+    send({ type: 'done', result: { cells, walk: walkForward(assets, job.strategy, job.ranges, job.period, job.goal, job.steps, onCell) } });
+  } catch (cause) {
+    send({ type: 'error', message: cause instanceof Error ? cause.message : 'The calculation failed.' });
+  }
+};

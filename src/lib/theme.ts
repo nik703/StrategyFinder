@@ -12,31 +12,6 @@ export function themeColor(token: string, fallback: string): string {
   return value || fallback;
 }
 
-/** The palette the canvas charts draw with, read from the active theme. */
-export interface ChartPalette {
-  strategy: string;
-  benchmark: string;
-  foreground: string;
-  muted: string;
-  secondary: string;
-  axis: string;
-  surface: string;
-  popover: string;
-}
-
-export function chartPalette(): ChartPalette {
-  return {
-    strategy: themeColor('chart-1', '#3987e5'),
-    benchmark: themeColor('bench', '#d95926'),
-    foreground: themeColor('foreground', '#e8ebf3'),
-    muted: themeColor('muted-foreground', '#7f8aa5'),
-    secondary: themeColor('secondary-foreground', '#aab3c8'),
-    axis: themeColor('input', '#2c3856'),
-    surface: themeColor('card', '#0f1524'),
-    popover: themeColor('popover', '#121a2c'),
-  };
-}
-
 /**
  * A theme token as `rgba(…)`, for canvas libraries that only parse sRGB colours (the light theme's
  * tokens are oklch). The browser does the conversion.

@@ -1,31 +1,12 @@
 /**
- * Strategy AST – the single source of truth for what a strategy's rules MEAN.
- *
- * A genome (`genome.ts`) is the search's representation: compact, mutable, snapped to grids. Before
- * anything executes it, it is compiled here into a small declarative tree:
- *
- *   SeriesNode     a numeric series: a price field, an indicator, a constant, or a series shifted back
- *                  N candles;
- *   ConditionNode  `left <op> right` on closed candles (op: >, <, crosses above, crosses below);
- *   StrategyAst    the long entry, the short entry (null in Long-Only; the mirror of the long rules in
- *                  Mirrored L/S; the mirrored trigger AND the bear-regime filter in Asymmetric L/S),
- *                  the opposite-signal exits and the exit spec (stop, target, trailing stop, breakeven
- *                  lock, time stop).
- *
- * Every consumer compiles from this tree and nothing else re-interprets a genome's conditions:
- *
- *   • the TypeScript engine evaluates SeriesNodes on an `IndicatorCache` (`evaluateSeries`) – the
- *     backtester's signals and therefore the Next Entry solver, which probes the backtester's own
- *     evaluator – and reads its stop / target / trailing / breakeven / time-stop parameters from
- *     `exitSpec`;
- *   • the Pine Script v5 exporter emits each SeriesNode as a Pine expression and its exit
- *     management from the same `exitSpec` (see `pine.ts`).
- *
- * Parity tests interpret the generated Pine and compare its signals and stop levels with the engine
- * bar by bar (`tests/pine-parity.test.ts`).
+ * What a rule MEANS, in one place. A condition is compiled into `left <op> right`, where both sides
+ * are series: a price field, an indicator, a constant, or a series shifted back some candles. The
+ * backtester evaluates that tree (`evaluateSeries`), the price chart draws from it and the Pine
+ * exporter translates it (`pineSeries`), so they cannot disagree about a rule. Tests interpret the
+ * exported Pine and compare it with the engine candle by candle (`tests/strategy-pine.test.ts`).
  */
 
-import { SLOPE_LAG, type CmpOp, type Condition, type MaType, type RuleGroup, type StrategyGenome, type TradeMode } from '../types/trading';
+import { SLOPE_LAG, type CmpOp, type Condition, type MaType } from '../types/trading';
 
 /* -------------------------------------------------------------------------- */
 /*  Nodes                                                                     */
@@ -81,18 +62,6 @@ export interface ExitSpec {
   timeStop: number | null;
 }
 
-export interface StrategyAst {
-  mode: TradeMode;
-  /** Long entry: every condition true on the same close (AND). */
-  longEntry: ConditionNode[];
-  /** Short entry (null when the strategy never sells short). */
-  shortEntry: ConditionNode[] | null;
-  /** Opposite-signal exits (null when off). */
-  longExit: ConditionNode[] | null;
-  shortExit: ConditionNode[] | null;
-  exit: ExitSpec;
-}
-
 /* -------------------------------------------------------------------------- */
 /*  Compilation                                                               */
 /* -------------------------------------------------------------------------- */
@@ -100,7 +69,7 @@ export interface StrategyAst {
 const close: SeriesNode = { k: 'price', field: 'close' };
 const constant = (value: number): SeriesNode => ({ k: 'const', value });
 
-/** The canonical `left <op> right` form of one genome condition. */
+/** The canonical `left <op> right` form of one condition. */
 export function compileCondition(c: Condition): ConditionNode {
   const node = (left: SeriesNode, right: SeriesNode): ConditionNode => ({ left, op: c.op, right });
   switch (c.ind) {
@@ -153,49 +122,6 @@ export function compileCondition(c: Condition): ConditionNode {
     case 'PULLBACK':
       return node({ k: 'pullback', type: c.maType, period: c.period }, constant(c.level));
   }
-}
-
-/** An AND rule group as condition nodes. */
-export function compileGroup(group: RuleGroup): ConditionNode[] {
-  if (group.logic !== 'AND' && group.conditions.length > 1) throw new Error('Only AND rule groups can be compiled.');
-  return group.conditions.map(compileCondition);
-}
-
-/** The exit spec of a genome: what the backtester and the Pine exporter both execute. */
-export function exitSpec(genome: StrategyGenome): ExitSpec {
-  const exit = genome.exit;
-  const breakevenR = exit.breakeven === true ? 1 : null;
-  const timeStop = genome.maxBarsInTrade ?? null;
-  if (exit.mode === 'static') {
-    return {
-      stop: { kind: 'percent', pct: exit.stopLossPct },
-      target: { kind: 'percent', pct: exit.takeProfitPct },
-      trailing: null,
-      breakevenR,
-      timeStop,
-    };
-  }
-  return {
-    stop: { kind: 'atr', period: exit.atrPeriod, mult: exit.stopAtrMult },
-    target: exit.takeProfitAtrMult !== null ? { kind: 'atr', period: exit.atrPeriod, mult: exit.takeProfitAtrMult } : null,
-    trailing: exit.trailing ? { period: exit.atrPeriod, mult: exit.stopAtrMult } : null,
-    breakevenR,
-    timeStop,
-  };
-}
-
-/** Compile a (normalised) genome traded in `mode` into its AST. */
-export function compileStrategy(genome: StrategyGenome, mode: TradeMode): StrategyAst {
-  const shorts = mode !== 'long-only' && genome.shortEntry !== null;
-  const exit = genome.exit;
-  return {
-    mode,
-    longEntry: compileGroup(genome.longEntry),
-    shortEntry: shorts && genome.shortEntry ? compileGroup(genome.shortEntry) : null,
-    longExit: exit.mode === 'dynamic' && exit.longExit ? compileGroup(exit.longExit) : null,
-    shortExit: shorts && exit.mode === 'dynamic' && exit.shortExit ? compileGroup(exit.shortExit) : null,
-    exit: exitSpec(genome),
-  };
 }
 
 /** Canonical text key of a series node (stable, used for memoisation and declaration names). */

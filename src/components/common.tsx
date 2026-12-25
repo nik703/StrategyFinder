@@ -7,8 +7,6 @@
 
 import { Info } from 'lucide-react';
 import { useEffect, useId, useState, type ReactNode } from 'react';
-import { Badge } from '@/components/ui/badge';
-import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -18,15 +16,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/utils';
 
 /* -------------------------------------------------------------------------- */
-
-/** A section of the page: a shadcn Card whose children manage their own padding. */
-export function Panel({ children, className, id }: { children: ReactNode; className?: string; id?: string }): JSX.Element {
-  return (
-    <Card id={id} className={cn('gap-0 py-0', className)}>
-      {children}
-    </Card>
-  );
-}
 
 export function FieldLabel({ children, htmlFor }: { children: ReactNode; htmlFor?: string }): JSX.Element {
   return (
@@ -238,26 +227,6 @@ export function SliderField({
 
 /* -------------------------------------------------------------------------- */
 
-export type PillTone = 'neutral' | 'accent' | 'up' | 'down' | 'warn' | 'bench';
-
-const PILL_TONES: Record<PillTone, string> = {
-  neutral: 'border-border bg-muted text-secondary-foreground',
-  accent: 'border-primary/40 bg-primary/10 text-primary',
-  up: 'border-up/35 bg-up/10 text-up',
-  down: 'border-down/35 bg-down/10 text-down',
-  warn: 'border-warn/35 bg-warn/10 text-warn',
-  bench: 'border-bench/45 bg-bench/10 text-bench',
-};
-
-/** Status badge: a shadcn Badge in one of the app's semantic tones. */
-export function Pill({ children, tone = 'neutral', className, title }: { children: ReactNode; tone?: PillTone; className?: string; title?: string }): JSX.Element {
-  return (
-    <Badge variant="outline" title={title} className={cn('rounded-md px-1.5 text-[11px] leading-4', PILL_TONES[tone], className)}>
-      {children}
-    </Badge>
-  );
-}
-
 /** A label with an (i) icon whose Tooltip explains it – used for column headers and metric names. */
 export function InfoTip({ children, tip, className }: { children: ReactNode; tip: ReactNode; className?: string }): JSX.Element {
   return (
@@ -285,46 +254,3 @@ export function LineKey({ color, dashed = false }: { color: string; dashed?: boo
 }
 
 /* -------------------------------------------------------------------------- */
-
-/** Numbered heading of one step of the guided workflow (1 Presets → 2 Discover → 3 Leaderboard → 4 Workbench). */
-export function StepHeader({ step, title, hint, children, id }: { step: number; title: string; hint?: string; children?: ReactNode; id?: string }): JSX.Element {
-  return (
-    <div id={id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-      <div className="flex min-w-0 items-center gap-2.5">
-        <Badge className="num size-6 shrink-0 rounded-full p-0 text-xs font-semibold">{step}</Badge>
-        <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-foreground">{title}</h2>
-          {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
-        </div>
-      </div>
-      {children}
-    </div>
-  );
-}
-
-/** Tiny equity curve: a single line, green when it ends above its start, red otherwise. */
-export function Sparkline({ values, width = 96, height = 28, className }: { values: ArrayLike<number> | null; width?: number; height?: number; className?: string }): JSX.Element {
-  const n = values?.length ?? 0;
-  if (!values || n < 2) return <span className="text-muted-foreground">–</span>;
-  // At most 80 points: plenty for a sparkline.
-  const step = Math.max(1, Math.floor(n / 80));
-  const points: number[] = [];
-  for (let i = 0; i < n; i += step) points.push(values[i]);
-  if ((n - 1) % step !== 0) points.push(values[n - 1]);
-  let min = Infinity;
-  let max = -Infinity;
-  for (const v of points) {
-    if (v < min) min = v;
-    if (v > max) max = v;
-  }
-  const span = max - min || 1;
-  const path = points
-    .map((v, i) => `${i === 0 ? 'M' : 'L'}${((i / (points.length - 1)) * (width - 2) + 1).toFixed(1)},${(height - 1 - ((v - min) / span) * (height - 2)).toFixed(1)}`)
-    .join(' ');
-  const up = points[points.length - 1] >= points[0];
-  return (
-    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className={cn('block', className)} aria-hidden="true">
-      <path d={path} fill="none" stroke={up ? 'var(--up)' : 'var(--down)'} strokeWidth="1.5" strokeLinejoin="round" />
-    </svg>
-  );
-}

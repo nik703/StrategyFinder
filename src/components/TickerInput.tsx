@@ -1,7 +1,7 @@
 /** Free-text ticker field with suggestions (`listId` names a <datalist> on the page). */
 
 import { Input } from '@/components/ui/input';
-import { TICKER_PATTERN } from '@/data/basket';
+import { TICKER_PATTERN } from '@/data/candles';
 import { cn } from '@/lib/utils';
 
 export default function TickerInput({

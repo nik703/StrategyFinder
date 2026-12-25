@@ -1,105 +1,152 @@
-/**
- * The Backtest page's setup: a `RunConfig` for the market, costs and strategy (so the Strategy
- * Builder and the engine settings are shared with the finder) plus exact dates.
- */
+/** Everything a backtest needs from the user: markets, dates, money, costs and the strategy. */
 
-import { TICKER_PATTERN } from '../data/basket';
-import { INTERVAL_MS, MIN_SLIPPAGE_ATR_MULT, YAHOO_MAX_DAYS, type CandleSeries, type Interval } from '../types/trading';
-import { DEFAULT_CONFIG, isCrypto, type RunConfig } from './config';
+import { TICKER_PATTERN } from '../data/candles';
+import { checkStrategy, defaultStrategy, longestLookback } from '../engine/ruleCatalog';
+import type { Strategy } from '../types/strategy';
+import {
+  INTERVAL_MS,
+  MIN_BORROW_PCT_YEAR,
+  MIN_FUNDING_PCT_8H,
+  MIN_SLIPPAGE_ATR_MULT,
+  YAHOO_MAX_DAYS,
+  type BacktestSettings,
+  type Interval,
+} from '../types/trading';
+import { isCrypto } from './markets';
 
 const DAY_MS = 86_400_000;
+const YEAR_MS = 365.25 * DAY_MS;
 
-/** Most candles one backtest may cover (the data function serves a little more, for the warm-up). */
+/** Most candles per market one backtest may cover (the data function serves a little more, for the warm-up). */
 export const MAX_BACKTEST_BARS = 45_000;
-/** Candles loaded before the start date so slow indicators are ready on day one. */
-const WARMUP_BARS = 250;
+export const MAX_SYMBOLS = 10;
 /** First day Binance has candles for; Yahoo's daily history goes back much further for older stocks. */
 const FIRST_CRYPTO_DAY = Date.UTC(2017, 7, 17);
 const FIRST_STOCK_DAY = Date.UTC(1990, 0, 1);
 
+/** full: the whole share of a position · compound: risk % of the account · fixed: risk % of the starting capital. */
+export type SizingMode = 'full' | 'compound' | 'fixed';
+
 export interface BacktestSetup {
-  config: RunConfig;
+  /** One ticker, or several traded from one shared account. */
+  symbols: string[];
+  interval: Interval;
   /** First and last day tested, as YYYY-MM-DD (UTC). */
   from: string;
   to: string;
+  capital: number;
+  sizingMode: SizingMode;
+  /** Share of the account lost when a trade is stopped out, in percent. */
+  riskPct: number;
+  /** Most positions open at once (only matters with several tickers). */
+  maxPositions: number;
+  feePct: number;
+  slippagePct: number;
+  /** Each fill slips at least this multiple of ATR(14). */
+  slippageAtrMult: number;
+  /** Charged on crypto positions of strategies that also short (a perpetual). */
+  fundingPct8h: number;
+  /** Charged on short stock positions. */
+  borrowPctYear: number;
+  /** Use made-up prices instead of real ones. */
+  demoData: boolean;
+  strategy: Strategy;
 }
 
 export const toDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
-const parseDay = (day: string): number => (/^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(`${day}T00:00:00Z`) : NaN);
+export const parseDay = (day: string): number => (/^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(`${day}T00:00:00Z`) : NaN);
 
-/** Earliest day worth asking for on this market and timeframe. */
-export function earliestDay(symbol: string, interval: Interval, to: number, now: number): number {
-  const crypto = isCrypto(symbol);
-  const first = crypto ? FIRST_CRYPTO_DAY : interval === '1d' ? FIRST_STOCK_DAY : now - YAHOO_MAX_DAYS[interval] * DAY_MS;
-  return Math.max(first, to - MAX_BACKTEST_BARS * INTERVAL_MS[interval]);
+/** Earliest day worth asking for on these markets and this timeframe: the first one any of them can have. */
+function earliestDay(symbols: readonly string[], interval: Interval, to: number, now: number): number {
+  const first = symbols.map((symbol) => (isCrypto(symbol) ? FIRST_CRYPTO_DAY : interval === '1d' ? FIRST_STOCK_DAY : now - YAHOO_MAX_DAYS[interval] * DAY_MS));
+  return Math.max(Math.min(...first, now), to - MAX_BACKTEST_BARS * INTERVAL_MS[interval]);
 }
 
 /** Start day for "the last N years" (null = as far back as possible) ending at `to`, clamped to what exists. */
-export function presetStart(setup: BacktestSetup, years: number | null, now: number): string {
+export function presetStart(setup: Pick<BacktestSetup, 'symbols' | 'interval' | 'to'>, years: number | null, now: number): string {
   const to = parseDay(setup.to);
-  const earliest = earliestDay(setup.config.symbol, setup.config.interval, to, now);
+  const earliest = earliestDay(setup.symbols, setup.interval, to, now);
   // Rounded up to a whole day so the result never lies before `earliest`.
-  return toDay(Math.ceil(Math.max(earliest, years === null ? -Infinity : to - years * 365.25 * DAY_MS) / DAY_MS) * DAY_MS);
+  return toDay(Math.ceil(Math.max(earliest, years === null ? -Infinity : to - years * YEAR_MS) / DAY_MS) * DAY_MS);
 }
 
 export function defaultSetup(now: number = Date.now()): BacktestSetup {
-  const setup: BacktestSetup = {
-    config: {
-      ...DEFAULT_CONFIG,
-      assetMode: 'single',
-      symbol: 'BTC-USD',
-      interval: '1d',
-      // Only tells the Strategy Builder how long its lookbacks may be; the dates are set below.
-      range: '5y',
-      tradeMode: 'long-only',
-      hypothesis: 'TREND_FOLLOWING',
-      sizingMode: 'full',
-      runMode: 'manual',
-    },
-    from: '',
-    to: toDay(now),
+  const market = { symbols: ['BTC-USD'], interval: '1d' as Interval, to: toDay(now) };
+  return {
+    ...market,
+    from: presetStart(market, 5, now),
+    capital: 10_000,
+    sizingMode: 'full',
+    riskPct: 1,
+    maxPositions: 3,
+    // 0.1% matches crypto taker fees and is conservative for commission-free stock brokers.
+    feePct: 0.1,
+    slippagePct: 0.05,
+    slippageAtrMult: 0.03,
+    fundingPct8h: 0.01,
+    borrowPctYear: 2,
+    demoData: false,
+    strategy: defaultStrategy(),
   };
-  return { ...setup, from: presetStart(setup, 5, now) };
 }
 
-export type ResolvedSetup =
-  | { ok: true; symbol: string; interval: Interval; start: number; end: number; loadFrom: number }
-  | { ok: false; error: string };
+/** Engine settings for one market of the setup. Realistic minimum costs cannot be switched off. */
+export function settingsFor(setup: BacktestSetup, symbol: string): BacktestSettings {
+  const barMs = INTERVAL_MS[setup.interval];
+  const shorts = setup.strategy.short !== null;
+  const perpetual = shorts && isCrypto(symbol);
+  return {
+    initialCapital: setup.capital,
+    feePct: setup.feePct,
+    slippagePct: setup.slippagePct,
+    slippageAtrMult: Math.max(MIN_SLIPPAGE_ATR_MULT, setup.slippageAtrMult),
+    sizing: { mode: setup.sizingMode === 'full' ? 'full' : 'risk', riskPct: setup.riskPct, compounding: setup.sizingMode !== 'fixed' },
+    // Quoted per 8 hours and per year; the engine charges both per candle.
+    fundingPctPerBar: perpetual ? Math.max(MIN_FUNDING_PCT_8H, setup.fundingPct8h) * (barMs / (8 * 3_600_000)) : 0,
+    borrowPctPerBar: shorts && !perpetual ? Math.max(MIN_BORROW_PCT_YEAR, setup.borrowPctYear) * (barMs / YEAR_MS) : 0,
+  };
+}
 
-/** The dates and symbol to load, or what is wrong with them. */
+/** Candles to load before the start so the strategy's indicators are ready on day one. */
+export const warmupBars = (strategy: Strategy): number => Math.max(250, 3 * longestLookback(strategy));
+
+/** Time that surely holds `bars` candles: stocks trade about 5 days a week and, intraday, 6.5 hours a day. */
+export function barsToMs(bars: number, symbol: string, interval: Interval): number {
+  const calendar = isCrypto(symbol) ? 1 : interval === '1d' ? 1.5 : 6;
+  return bars * calendar * INTERVAL_MS[interval];
+}
+
+export interface TestWindow {
+  start: number;
+  /** Exclusive. */
+  end: number;
+}
+
+export type ResolvedSetup = ({ ok: true; symbols: string[] } & TestWindow) | { ok: false; error: string };
+
+/** The markets and dates to test, or what is wrong with the setup. */
 export function resolveSetup(setup: BacktestSetup, now: number = Date.now()): ResolvedSetup {
-  const { interval } = setup.config;
-  const symbol = setup.config.symbol.trim().toUpperCase();
-  if (!TICKER_PATTERN.test(symbol)) return { ok: false, error: 'Enter a valid ticker, for example BTC-USD or NVDA.' };
+  const fail = (error: string): ResolvedSetup => ({ ok: false, error });
+  const { interval } = setup;
+  const symbols = [...new Set(setup.symbols.map((symbol) => symbol.trim().toUpperCase()).filter(Boolean))];
+  if (symbols.length === 0) return fail('Enter a ticker, for example BTC-USD or NVDA.');
+  const invalid = symbols.find((symbol) => !TICKER_PATTERN.test(symbol));
+  if (invalid) return fail(`"${invalid}" is not a valid ticker. Use for example BTC-USD or NVDA.`);
+  if (symbols.length > MAX_SYMBOLS) return fail(`Test at most ${MAX_SYMBOLS} tickers together.`);
   const start = parseDay(setup.from);
   const lastDay = parseDay(setup.to);
-  if (!Number.isFinite(start) || !Number.isFinite(lastDay)) return { ok: false, error: 'Enter a start and an end date.' };
+  if (!Number.isFinite(start) || !Number.isFinite(lastDay)) return fail('Enter a start and an end date.');
   // The end day itself is included.
   const end = Math.min(now, lastDay + DAY_MS);
-  if (start >= end) return { ok: false, error: 'The start date must be before the end date and not in the future.' };
+  if (start >= end) return fail('The start date must be before the end date and not in the future.');
   const step = INTERVAL_MS[interval];
   if ((end - start) / step > MAX_BACKTEST_BARS + DAY_MS / step) {
-    const years = (MAX_BACKTEST_BARS * step) / (365.25 * DAY_MS);
-    return { ok: false, error: `A ${interval} backtest can cover at most about ${years.toFixed(1)} years. Shorten the dates or pick a slower timeframe.` };
+    return fail(`A ${interval} backtest can cover at most about ${((MAX_BACKTEST_BARS * step) / YEAR_MS).toFixed(1)} years. Shorten the dates or pick slower candles.`);
   }
-  const crypto = isCrypto(symbol);
-  if (!crypto && interval !== '1d' && end <= now - YAHOO_MAX_DAYS[interval] * DAY_MS) {
-    return { ok: false, error: `Yahoo Finance only has ${interval} stock candles for the last ${YAHOO_MAX_DAYS[interval] + 1} days. Pick later dates or daily candles.` };
+  const stock = symbols.find((symbol) => !isCrypto(symbol));
+  if (stock && interval !== '1d' && end <= now - YAHOO_MAX_DAYS[interval] * DAY_MS) {
+    return fail(`Yahoo Finance only has ${interval} candles of ${stock} for the last ${YAHOO_MAX_DAYS[interval] + 1} days. Pick later dates or daily candles.`);
   }
-  // Stocks trade about 5 days a week and, intraday, 6.5 hours a day, so the same number of candles spans more time.
-  const calendar = crypto ? 1 : interval === '1d' ? 1.5 : 6;
-  return { ok: true, symbol, interval, start, end, loadFrom: start - WARMUP_BARS * calendar * step };
+  const [error] = checkStrategy(setup.strategy).errors;
+  return error ? fail(error) : { ok: true, symbols, start, end };
 }
-
-/** What the user should know about the candles that were loaded, in plain sentences. */
-export function dataNotes(series: CandleSeries, resolved: Extract<ResolvedSetup, { ok: true }>, warmupBars: number): string[] {
-  const notes: string[] = [];
-  if (series.note) notes.push(series.note);
-  const first = series.t[0];
-  if (first - resolved.start > 7 * DAY_MS) notes.push(`Prices start on ${toDay(first)}: there is nothing earlier for ${series.symbol}.`);
-  else if (warmupBars < 200) notes.push(`Only ${warmupBars} earlier candles were available, so slow indicators need some time before their first signal.`);
-  return notes;
-}
-
-/** Lowest volatility slippage the engine accepts (see `enforceRealism`). */
-export const MIN_VOL_SLIPPAGE = MIN_SLIPPAGE_ATR_MULT;

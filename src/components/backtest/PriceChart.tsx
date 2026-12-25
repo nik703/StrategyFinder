@@ -1,5 +1,5 @@
 /**
- * Candlestick chart of the tested period: entries and exits as markers, the stop and target in force
+ * Candlestick chart of one market over the tested period: entries and exits as markers, the stop and target in force
  * during each trade, and the moving averages or bands the entry rules read.
  */
 
@@ -17,7 +17,7 @@ import {
 } from 'lightweight-charts';
 import { useEffect, useRef, useState } from 'react';
 import { LineKey } from '@/components/common';
-import type { BacktestReport, TradeRow } from '@/lib/backtestReport';
+import type { ReportAsset, TradeRow } from '@/lib/backtestReport';
 import { fmtDate, fmtDateTime, fmtPct, fmtPrice } from '@/lib/format';
 import { canvasColor } from '@/lib/theme';
 import { chartOptions, toChartTime } from './chartTheme';
@@ -34,10 +34,10 @@ export interface TradeFocus {
   id: number;
 }
 
-export default function PriceChart({ report, focus, intraday }: { report: BacktestReport; focus: TradeFocus | null; intraday: boolean }): JSX.Element {
+export default function PriceChart({ asset, trades, focus, intraday }: { asset: ReportAsset; trades: TradeRow[]; focus: TradeFocus | null; intraday: boolean }): JSX.Element {
   const container = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
-  const { data } = report;
+  const { data } = asset;
   const [hovered, setHovered] = useState<number | null>(null);
 
   useEffect(() => {
@@ -65,7 +65,7 @@ export default function PriceChart({ report, focus, intraday }: { report: Backte
     candles.setData(times.map((time, i) => ({ time, open: o[i], high: h[i], low: l[i], close: c[i] })));
 
     const quiet = { priceFormat, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false };
-    report.overlays.forEach((overlay, index) => {
+    asset.overlays.forEach((overlay, index) => {
       const series = chart.addSeries(LineSeries, { ...quiet, color: canvasColor(OVERLAY_TOKENS[index % OVERLAY_TOKENS.length], '#3987e5'), lineWidth: 2 });
       const points: LineData<UTCTimestamp>[] = [];
       overlay.values.forEach((value, i) => {
@@ -75,11 +75,11 @@ export default function PriceChart({ report, focus, intraday }: { report: Backte
     });
     // One line over the whole period; it is transparent wherever no level is in force.
     // A point colours the line up to the next candle, so the exit candle is where a level ends.
-    const ends = new Set(report.trades.map((trade) => trade.exitBar));
-    for (const trade of report.trades) ends.delete(trade.entryBar);
+    const ends = new Set(trades.map((trade) => trade.exitBar));
+    for (const trade of trades) ends.delete(trade.entryBar);
     for (const [values, color] of [
-      [report.stops, down],
-      [report.targets, up],
+      [asset.stops, down],
+      [asset.targets, up],
     ] as const) {
       const series = chart.addSeries(LineSeries, { ...quiet, color, lineWidth: 1, lineStyle: LineStyle.Dashed, lineType: LineType.WithSteps });
       series.setData(times.map((time, i) => (Number.isFinite(values[i]) ? { time, value: values[i], color: ends.has(i) ? 'transparent' : color } : { time, value: c[i], color: 'transparent' })));
@@ -87,7 +87,7 @@ export default function PriceChart({ report, focus, intraday }: { report: Backte
 
     const entryColor = canvasColor('foreground', '#e8ebf3');
     const buildMarkers = (labelled: boolean): SeriesMarker<UTCTimestamp>[] =>
-      report.trades
+      trades
         .flatMap((trade): SeriesMarker<UTCTimestamp>[] => [
           {
             time: times[trade.entryBar],
@@ -111,7 +111,7 @@ export default function PriceChart({ report, focus, intraday }: { report: Backte
     chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
       if (!range) return;
       let visible = 0;
-      for (const trade of report.trades) if (trade.exitBar >= range.from && trade.entryBar <= range.to) visible++;
+      for (const trade of trades) if (trade.exitBar >= range.from && trade.entryBar <= range.to) visible++;
       const next = visible <= MAX_LABELLED_TRADES;
       if (next !== labelled) {
         labelled = next;
@@ -125,14 +125,15 @@ export default function PriceChart({ report, focus, intraday }: { report: Backte
       chart.remove();
       setHovered(null);
     };
-  }, [report, data, intraday]);
+  }, [asset, trades, data, intraday]);
 
   useEffect(() => {
-    if (!focus || !chartRef.current) return;
+    // A trade of another market: the page is about to switch to that market's chart.
+    if (!focus || !chartRef.current || !trades.includes(focus.trade)) return;
     const margin = Math.max(20, focus.trade.bars);
     chartRef.current.timeScale().setVisibleLogicalRange({ from: focus.trade.entryBar - margin, to: focus.trade.exitBar + margin });
     container.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, [focus]);
+  }, [focus, trades]);
 
   const bar = Math.min(hovered ?? data.t.length - 1, data.t.length - 1);
   return (
@@ -143,20 +144,22 @@ export default function PriceChart({ report, focus, intraday }: { report: Backte
         <span>High {fmtPrice(data.h[bar])}</span>
         <span>Low {fmtPrice(data.l[bar])}</span>
         <span>Close {fmtPrice(data.c[bar])}</span>
-        {Number.isFinite(report.stops[bar]) && <span>Stop {fmtPrice(report.stops[bar])}</span>}
-        {Number.isFinite(report.targets[bar]) && <span>Target {fmtPrice(report.targets[bar])}</span>}
+        {Number.isFinite(asset.stops[bar]) && <span>Stop {fmtPrice(asset.stops[bar])}</span>}
+        {Number.isFinite(asset.targets[bar]) && <span>Target {fmtPrice(asset.targets[bar])}</span>}
       </div>
-      <div ref={container} role="img" aria-label={`Candlestick chart with ${report.trades.length} trades. Every trade is listed in the trade list.`} className="h-[380px] w-full sm:h-[460px]" />
+      <div ref={container} role="img" aria-label={`Candlestick chart with ${trades.length} trades. Every trade is listed in the trade list.`} className="h-[380px] w-full sm:h-[460px]" />
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-secondary-foreground">
-        {report.overlays.map((overlay, index) => (
+        {asset.overlays.map((overlay, index) => (
           <span key={overlay.label} className="inline-flex items-center gap-1.5">
             <LineKey color={`var(--${OVERLAY_TOKENS[index % OVERLAY_TOKENS.length]})`} /> {overlay.label}
           </span>
         ))}
-        <span className="inline-flex items-center gap-1.5">
-          <LineKey color="var(--down)" dashed /> Stop
-        </span>
-        {report.trades.some((trade) => trade.target !== null) && (
+        {trades.some((trade) => trade.stop !== null) && (
+          <span className="inline-flex items-center gap-1.5">
+            <LineKey color="var(--down)" dashed /> Stop
+          </span>
+        )}
+        {trades.some((trade) => trade.target !== null) && (
           <span className="inline-flex items-center gap-1.5">
             <LineKey color="var(--up)" dashed /> Target
           </span>
