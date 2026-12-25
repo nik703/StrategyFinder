@@ -230,6 +230,9 @@ export function evaluateGroup(
 /*  Workspace                                                                 */
 /* -------------------------------------------------------------------------- */
 
+/** Why a trade was closed, as stored in `BacktestWorkspace.tradeExitReason`. */
+export const EXIT_REASON = { stop: 1, target: 2, signal: 3, reversal: 4, time: 5, end: 6, wipedOut: 7 } as const;
+
 /**
  * Reusable scratch buffers for one dataset. The optimiser runs tens of
  * thousands of backtests, so nothing is allocated inside the hot loop.
@@ -270,6 +273,14 @@ export class BacktestWorkspace {
   readonly tradeExposure: Float64Array;
   /** Worst intrabar equity while the trade was open, relative to `tradeEquity` (≤ 0): its adverse excursion. */
   readonly tradeMae: Float64Array;
+  /** Fill prices of each trade, slippage included. */
+  readonly tradeEntryPrice: Float64Array;
+  readonly tradeExitPrice: Float64Array;
+  /** Stop and target set at the entry (±Infinity without a target). */
+  readonly tradeStop: Float64Array;
+  readonly tradeTarget: Float64Array;
+  /** An `EXIT_REASON` code. */
+  readonly tradeExitReason: Uint8Array;
   tradeCount = 0;
   /** Number of bars simulated by the last run. */
   bars = 0;
@@ -312,6 +323,11 @@ export class BacktestWorkspace {
     this.tradeEquity = new Float64Array(n + 1);
     this.tradeExposure = new Float64Array(n + 1);
     this.tradeMae = new Float64Array(n + 1);
+    this.tradeEntryPrice = new Float64Array(n + 1);
+    this.tradeExitPrice = new Float64Array(n + 1);
+    this.tradeStop = new Float64Array(n + 1);
+    this.tradeTarget = new Float64Array(n + 1);
+    this.tradeExitReason = new Uint8Array(n + 1);
   }
 }
 
@@ -338,7 +354,8 @@ export function fillSlippage(settings: BacktestSettings, ind: IndicatorCache, cl
 /**
  * Simulate `genome` over the first `bars` candles of the dataset (default: all).
  * Results are written into `ws`. Candles at or beyond `bars` are never read, so a
- * run limited to the search period cannot see the holdout.
+ * run limited to the search period cannot see the holdout. Candles before `startBar` only warm the
+ * indicators up: no position is opened before it.
  */
 export function runBacktest(
   ind: IndicatorCache,
@@ -346,6 +363,7 @@ export function runBacktest(
   settings: BacktestSettings,
   ws: BacktestWorkspace,
   bars: number = ind.n,
+  startBar = 0,
 ): void {
   const { o: O, h: H, l: L, c: C } = ind.data;
   const n = Math.max(0, Math.min(bars, ind.n));
@@ -374,6 +392,7 @@ export function runBacktest(
 
   const { goLong, goShort, exitLong, exitShort, scratch, equity: eq, equityLow: eqLow, inMarket } = ws;
   const { tradeEntryBar, tradeExitBar, tradePnl, tradeDir, tradeAmbiguous, tradeEquity, tradeExposure, tradeMae } = ws;
+  const { tradeEntryPrice, tradeExitPrice, tradeStop, tradeTarget, tradeExitReason } = ws;
 
   /* ---- 1. Signals (vectorised, search window only) ------------------------- */
   // Only the arrays the simulation will actually read are computed; the others stay stale and untouched.
@@ -433,6 +452,8 @@ export function runBacktest(
   let equityAfterEntryFee = 0;
   let stop = 0;
   let target = 0;
+  let entryStop = 0;
+  let entryTarget = 0;
   let extreme = 0;
   /** 1R of the open trade: its initial stop distance. */
   let risk = 0;
@@ -442,7 +463,7 @@ export function runBacktest(
   let trades = 0;
   let busted = false;
   /** Book a closed trade. */
-  const record = (exitBar: number, pnl: number, ambiguous: number): void => {
+  const record = (exitBar: number, pnl: number, ambiguous: number, price: number, reason: number): void => {
     tradeEntryBar[trades] = entryBar;
     tradeExitBar[trades] = exitBar;
     tradePnl[trades] = pnl;
@@ -451,12 +472,17 @@ export function runBacktest(
     tradeEquity[trades] = equityBeforeEntry;
     tradeExposure[trades] = equityBeforeEntry > 0 ? Math.min(1, (qty * entryPrice) / equityBeforeEntry) : 0;
     tradeMae[trades] = equityBeforeEntry > 0 ? Math.min(0, tradeLow / equityBeforeEntry - 1) : 0;
+    tradeEntryPrice[trades] = entryPrice;
+    tradeExitPrice[trades] = price;
+    tradeStop[trades] = entryStop;
+    tradeTarget[trades] = entryTarget;
+    tradeExitReason[trades] = reason;
     trades++;
   };
 
   for (let i = 0; i < n; i++) {
-    // Fast path: flat, and the previous candle gave no entry signal → nothing can happen on this bar.
-    if (pos === 0 && (i === 0 || (goLong[i - 1] === 0 && (!allowShort || goShort[i - 1] === 0)))) {
+    // Fast path: warming up, or flat and the previous candle gave no entry signal → nothing can happen on this bar.
+    if (pos === 0 && (i === 0 || i < startBar || (goLong[i - 1] === 0 && (!allowShort || goShort[i - 1] === 0)))) {
       eq[i] = equity;
       eqLow[i] = equity;
       inMarket[i] = 0;
@@ -485,7 +511,8 @@ export function runBacktest(
           const px = pos === 1 ? o * (1 - sl) : o * (1 + sl);
           equity = equityAfterEntryFee + pos * qty * (px - entryPrice) - qty * px * fee;
           if (equity < tradeLow) tradeLow = equity;
-          record(i, equity - equityBeforeEntry, 0);
+          const reversed = pos === 1 ? allowShort && goShort[p] === 1 : goLong[p] === 1;
+          record(i, equity - equityBeforeEntry, 0, px, reversed ? EXIT_REASON.reversal : timedOut ? EXIT_REASON.time : EXIT_REASON.signal);
           // A pure time-stop exit does not re-enter the SAME side on the same open; an opposite
           // entry signal still reverses the position.
           exitedAtOpen = timedOut ? pos : 0;
@@ -528,6 +555,8 @@ export function runBacktest(
               stop = px + stopDist;
               target = dynamic ? (tpMult > 0 ? px - tpMult * a : -Infinity) : px * (1 - tpPct);
             }
+            entryStop = stop;
+            entryTarget = target;
           }
         }
       }
@@ -559,7 +588,7 @@ export function runBacktest(
         equity = equityAfterEntryFee + pos * qty * (px - entryPrice) - qty * px * fee;
         const low = hitStop ? equity : adverse < equity ? adverse : equity;
         if (low < tradeLow) tradeLow = low;
-        record(i, equity - equityBeforeEntry, ambiguous);
+        record(i, equity - equityBeforeEntry, ambiguous, px, hitStop ? EXIT_REASON.stop : EXIT_REASON.target);
         // A stop realises the worst case; a target exit may still have dipped first.
         if (!hitStop && adverse < worst) worst = adverse;
         if (equity < worst) worst = equity;
@@ -598,7 +627,7 @@ export function runBacktest(
     if (pos !== 0 && mark <= 0) {
       // Account wiped out (only reachable through an extreme gap).
       tradeLow = 0;
-      record(i, -equityBeforeEntry, 0);
+      record(i, -equityBeforeEntry, 0, c, EXIT_REASON.wipedOut);
       pos = 0;
       equity = 0;
       mark = 0;
@@ -628,7 +657,7 @@ export function runBacktest(
     equity = equityAfterEntryFee + pos * qty * (px - entryPrice) - qty * px * fee;
     if (equity < 0) equity = 0;
     if (equity < tradeLow) tradeLow = equity;
-    record(last, equity - equityBeforeEntry, 0);
+    record(last, equity - equityBeforeEntry, 0, px, EXIT_REASON.end);
     eq[last] = equity;
     if (equity < eqLow[last]) eqLow[last] = equity;
   }

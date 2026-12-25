@@ -1,12 +1,12 @@
 /**
- * Top action bar (sticky): the brand, the primary "1-Click Run" button that launches a scan with the
+ * The finder's action bar (sticky): the primary "1-Click Run" button that launches a scan with the
  * active preset, Stop, the trial-budget meter of the selected data window (Progress + Badge, with an
  * Alert banner once the budget degrades significance or is spent), the "Reset Runs & Clear Cache"
  * button with its Dialog confirmation, the Export / Import Snapshot (.json) controls, and the four-step
  * workflow indicator.
  */
 
-import { Activity, Loader2, Play, RotateCcw, Square, TriangleAlert } from 'lucide-react';
+import { Loader2, Play, RotateCcw, Square, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -193,16 +193,6 @@ export default function TopActionBar({
   return (
     <header className="sticky top-0 z-30 -mx-4 border-b border-border bg-background/90 px-4 py-2.5 backdrop-blur sm:-mx-6 sm:px-6">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
-        <div className="flex items-center gap-2.5">
-          <div className="grid size-9 place-items-center rounded-lg border border-primary/40 bg-primary/15 text-primary">
-            <Activity className="size-[18px]" />
-          </div>
-          <div className="leading-tight">
-            <h1 className="text-base font-semibold text-foreground">StrategyFinder</h1>
-            <p className="hidden text-[11px] text-muted-foreground 2xl:block">Discover, stress-test and export robust strategies</p>
-          </div>
-        </div>
-
         <div className="flex flex-wrap items-center gap-2">
           {busy ? (
             <Button variant="destructive" size="lg" onClick={onStop} className="h-10 px-4">

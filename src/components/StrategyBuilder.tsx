@@ -46,6 +46,8 @@ interface StrategyBuilderProps {
   config: RunConfig;
   onChange: (patch: Partial<RunConfig>) => void;
   disabled: boolean;
+  /** Where the builder is shown: a plain backtest, or the finder page with its robustness checks. */
+  variant?: 'backtest' | 'checks';
 }
 
 type Notice = { tone: 'warn' | 'info'; text: string } | null;
@@ -100,7 +102,7 @@ function SwitchRow({
   );
 }
 
-export default function StrategyBuilder({ config, onChange, disabled }: StrategyBuilderProps): JSX.Element {
+export default function StrategyBuilder({ config, onChange, disabled, variant = 'checks' }: StrategyBuilderProps): JSX.Element {
   const [notice, setNotice] = useState<Notice>(null);
   const limits = builderLimits(config);
   const mode = config.tradeMode;
@@ -120,8 +122,8 @@ export default function StrategyBuilder({ config, onChange, disabled }: Strategy
         <Wrench className="size-4 text-primary" /> Strategy builder
       </CardTitle>
       <CardDescription className="text-xs">
-        Pick one entry trigger, an optional filter and your exits. It is backtested exactly like a found strategy: the same costs, gates, stress test and
-        one-shot holdout.
+        Pick one entry trigger, an optional filter and your exits.
+        {variant === 'checks' && ' It is backtested exactly like a found strategy: the same costs, gates, stress test and one-shot holdout.'}
       </CardDescription>
       <CardAction>
         <Button
@@ -345,8 +347,8 @@ export default function StrategyBuilder({ config, onChange, disabled }: Strategy
               Direction: <span className="font-medium text-secondary-foreground">{TRADE_MODE_LABEL[mode]}</span>
               {mode === 'long-only' && ' – long trades only.'}
               {mode === 'long-short' && ' – shorts use the exact mirror image of these rules.'}
-              {mode === 'asymmetric' && ' – shorts use the mirrored trigger, only inside their own bear-market filter below.'} Change it under Advanced
-              settings.
+              {mode === 'asymmetric' && ' – shorts use the mirrored trigger, only inside their own bear-market filter below.'} Change it{' '}
+              {variant === 'checks' ? 'under Advanced settings.' : 'in the settings above.'}
             </p>
             {mode === 'asymmetric' && parameters.some((p) => p.group === 'short') && (
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{parameterFields('short')}</div>
@@ -443,9 +445,11 @@ export default function StrategyBuilder({ config, onChange, disabled }: Strategy
             disabled={disabled}
             triggerClassName="w-full min-w-0 sm:w-[220px]"
           />
-          <p className="text-xs text-muted-foreground">
-            Costs, position sizing and the market come from the preset and Advanced settings, exactly as in a search.
-          </p>
+          {variant === 'checks' && (
+            <p className="text-xs text-muted-foreground">
+              Costs, position sizing and the market come from the preset and Advanced settings, exactly as in a search.
+            </p>
+          )}
         </section>
       </CardContent>
 
@@ -469,8 +473,9 @@ export default function StrategyBuilder({ config, onChange, disabled }: Strategy
           {exitText.headline}
         </div>
         <p className="text-xs leading-relaxed text-muted-foreground">
-          Each backtest counts as one trial on this data window. Tweaking and re-testing raises the &ldquo;beats luck&rdquo; hurdle just like a search does, so
-          test ideas you believe in rather than tuning against the results.
+          {variant === 'checks'
+            ? 'Each backtest counts as one trial on this data window. Tweaking and re-testing raises the “beats luck” hurdle just like a search does, so test ideas you believe in rather than tuning against the results.'
+            : 'The more settings you try on the same dates, the better the best one looks by luck. Keep some dates aside and test the final version on them once.'}
         </p>
       </CardContent>
     </Card>

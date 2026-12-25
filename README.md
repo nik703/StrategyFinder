@@ -1,10 +1,20 @@
 # StrategyFinder
 
-Discover, backtest and optimise algorithmic trading strategies for stocks, cryptocurrencies and weighted
-multi-asset baskets. The whole engine (indicators, backtester, evolutionary optimiser) runs in a Web Worker
-in your browser; a single Netlify Function proxies market data. Zero-config deploy on Netlify.
+Backtest trading strategies for stocks and cryptocurrencies in your browser, on real past prices. Runs on
+Vercel (or Netlify) without API keys: one small serverless function proxies the market data, everything else
+is computed in the browser.
 
-The app is one guided page in four steps:
+The app has two pages:
+
+- **Backtest** (the start page) – pick a ticker, timeframe and exact dates, build your rules, press *Run
+  backtest*. You get the return next to Buy & Hold, max drawdown, win rate and profit factor, a candlestick
+  chart with every entry, exit, stop and target, the equity and drawdown curves, monthly returns, and the
+  full trade list with a CSV download. Up to 250 earlier candles are loaded to warm the indicators up; no
+  trade opens before the start date.
+- **Find strategies** – searches for strategies and runs the deeper robustness checks, also on a strategy
+  you built on the Backtest page (*Open the robustness checks*).
+
+The **Find strategies** page works in four steps:
 
 1. **Top action bar & presets** – a sticky bar with the primary **1-Click Run** button (it scans with the
    active preset; no panel needs opening), **Stop**, the **trial-budget meter** of the selected data window
@@ -51,17 +61,16 @@ Data* in Advanced settings downloads the whole range again).
 Requires Node 22.13 or newer (`.nvmrc` pins 22).
 
 ```bash
-npm install && npx netlify dev
+npm install && npm run dev
 ```
 
-Open <http://localhost:8888>. `netlify dev` serves the Vite app and the `market-data` function together.
-The first run downloads Netlify's local edge runtime, so it needs internet access once.
+Open <http://localhost:5173>. A small dev middleware serves the same market-data function as the deployed site.
 
 Other commands:
 
 | Command | What it does |
 | --- | --- |
-| `npm run dev` | Vite only, on <http://localhost:5173>. A small dev middleware serves the same `market-data` function, so live data works here too. |
+| `node scripts/check-live-data.mjs <site url>` | Check that a deployed site serves real, recent prices. |
 | `npm test` | Unit and integration tests (indicators, backtester, genome, direction modes, exits, Monte Carlo, diagnostics, Pine export and AST parity, function, optimiser worker, worker pool, IndexedDB storage and snapshots, candle cache, stateful Next Entry solver). |
 | `npm run build` | Type-check, then build to `dist/`. |
 | `npm run preview` | Serve the production build locally. |
@@ -70,11 +79,20 @@ Other commands:
 Saved tickers appear as one-click chips next to the presets and as autocomplete suggestions; the × on a
 chip forgets it. They are stored in the browser's `localStorage`.
 
-**Works offline.** If the function is unreachable, or Yahoo / Binance fail or rate-limit, the app switches to
-a built-in OHLCV generator and labels the run **Simulated** in amber. Simulated prices contain artificial
-trend regimes, so results on them are illustrative only.
+**Real prices or an error.** If prices cannot be loaded, the run stops and says why. The app never replaces
+them with made-up ones. To try it without real data, switch on *Demo data*: those runs are clearly labelled
+and are not recorded in the trial ledger or the holdout log.
 
-## Deploy: GitHub to Netlify
+## Deploy
+
+**Vercel.** Import the repository; the Vite preset is detected and `api/market-data.ts` becomes the function.
+Pushes to the production branch go live, and other branches get a preview deployment.
+
+`.github/workflows/live-data.yml` runs `scripts/check-live-data.mjs` against the live site after each
+production deploy and once a day, and fails when the site has no real prices. Set the repository variable
+`SITE_URL` if the address changes. GitHub only runs it once it is on the default branch.
+
+**Netlify.**
 
 1. Push this repository to GitHub.
 2. In Netlify choose **Add new site → Import an existing project → GitHub** and pick the repository.
@@ -92,29 +110,30 @@ CLI alternative: `npx netlify login`, `npx netlify init`, then `npx netlify depl
 ## How it works
 
 ```
-Browser (main thread)                      Web Worker                         Netlify Function
+Browser (main thread)                      Web Worker                         Serverless function
 ┌──────────────────────────┐   start/stop  ┌───────────────────────────┐      ┌──────────────────────┐
-│ React UI                 │ ────────────▶ │ indicators.ts             │      │ market-data.ts       │
+│ React UI                 │ ────────────▶ │ indicators.ts             │      │ marketData.ts        │
 │ control bar · telemetry  │               │ backtester.ts             │      │  Binance (crypto)    │
 │ leaderboard · compare    │ ◀──────────── │ genome.ts                 │      │  Yahoo (stocks, …)   │
 │ strategy workbench       │  progress /   │ optimizer.worker.ts       │      │  normalise + CORS    │
 └──────────────────────────┘  leaderboard  └───────────────────────────┘      └──────────────────────┘
-        │  GET /.netlify/functions/market-data?symbols=…&interval=…&range=…              ▲
+        │  GET /api/market-data?symbols=…&interval=…&range=…              ▲
         └────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-Nothing heavy runs on the main thread or in the function, so the UI never blocks and the serverless
+A search never runs on the main thread or in the function, so the UI never blocks and the serverless
 timeout is irrelevant to optimisation.
 
 ### Market data function
 
-`GET /.netlify/functions/market-data?symbols=BTC-USD,NVDA&interval=1d&range=2y`
+`GET /api/market-data?symbols=BTC-USD,NVDA&interval=1d&range=2y`
 
 | Parameter | Values |
 | --- | --- |
 | `symbols` | Comma-separated tickers, up to 10. `BASE-USD` pairs go to Binance, falling back to Yahoo. Everything else goes to Yahoo. |
 | `interval` | `15m`, `30m`, `1h`, `4h`, `1d` |
-| `range` | `1y`, `2y`, `5y` |
+| `range` | `1y`, `2y`, `5y`, ending now |
+| `start`, `end` | Exact dates in ms instead of `range`, at most 50,000 candles |
 
 The response is columnar JSON with CORS headers: `{ interval, range, generatedAt, series: { SYMBOL: { symbol,
 source, venueSymbol, t, o, h, l, c, v } }, errors }`. `t` is the bar open time in UTC milliseconds, normalised so venues
@@ -404,7 +423,7 @@ money (or had a non-positive Sharpe) on the holdout. **Robust** only when ALL of
 above zero; holdout Sharpe above Buy & Hold's; enough holdout trades (the timeframe-scaled holdout gate);
 profitable without its 5 best trades; the Monte Carlo stress test passed; generalisation shown – a pooled
 multi-asset run, or a passed cross-market check (running the check after the reveal updates the verdict);
-the holdout period was never revealed before; live (not simulated) data. **Fragile** otherwise; the
+the holdout period was never revealed before; real (not demo) data. **Fragile** otherwise; the
 workbench lists every unmet condition.
 
 The workbench translates all of this into a **Strategy verdict** box (why it looks strong, what to watch
@@ -483,7 +502,10 @@ the strategy, not whether price will get there.
 
 ```
 netlify.toml                      Build, functions, dev and SPA redirect settings
-netlify/functions/market-data.ts  Market-data proxy (Binance + Yahoo Finance)
+server/marketData.ts              Market-data proxy (Binance + Yahoo Finance)
+api/market-data.ts                Its Vercel entry point
+netlify/functions/market-data.ts  Its Netlify entry point
+scripts/check-live-data.mjs       Checks that a deployed site serves real prices
 src/types/trading.ts              Shared types and worker protocol
 src/engine/indicators.ts          Indicator library and memoising cache
 src/engine/backtester.ts          Execution model, metrics, split, benchmark, fitness
@@ -505,14 +527,18 @@ src/lib/storage.ts                IndexedDB stores (candles, ledger, runs), lega
 src/lib/diagnostics.ts            Plain-English check badges and the Strategy verdict
 src/lib/presets.ts                One-click quick-start presets
 src/lib/manualStrategy.ts         The Strategy Builder's strategy, resolved for the current setup
-src/data/                         Data loader, incremental candle cache, offline generator, basket builder
+src/data/                         Data loader, incremental candle cache, demo generator, basket builder
 src/components/                   TopActionBar, ControlBar + PresetCards + StrategyBuilder (1), TelemetryStrip (2), Leaderboard + ComparePanel (3),
                                   StrategyWorkbench (4, tabbed) with NextEntryForecast, MonteCarloChart, StabilityHeatmap
 src/components/ui/                shadcn/ui primitives (generated by the shadcn CLI – see CLAUDE.md)
 src/components/common.tsx         Small app-level building blocks composed from those primitives
 src/lib/theme.ts                  Resolves the theme tokens to colours for the canvas charts
 src/index.css                     Tailwind v4 + shadcn/ui theme tokens (light and dark)
-src/App.tsx                       Dashboard and worker orchestration
+src/App.tsx                       Header and the two pages
+src/BacktestPage.tsx              Backtest page (its parts are in src/components/backtest/)
+src/lib/backtestReport.ts         Trades, curves, monthly returns and CSV of one backtest
+src/lib/backtestSetup.ts          Dates and limits of the Backtest page
+src/FinderPage.tsx                Find strategies page and worker orchestration
 tests/                            Vitest suites
 ```
 
