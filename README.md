@@ -1,8 +1,10 @@
 # StrategyFinder
 
 Backtest your own trading strategies for stocks and cryptocurrencies in your browser, on real past prices.
-Runs on Vercel (or Netlify) without API keys: one small serverless function fetches the prices, everything
-else is calculated in the browser.
+One small serverless function fetches the prices; everything else is calculated in the browser. No account or
+API key is needed.
+
+Live site: <https://strategy-finder-wheat.vercel.app>
 
 - **Backtest**: pick one ticker, or several that share one account, choose the dates and build your rules.
   You get the return next to Buy & Hold, a chart with every trade, the account curve, monthly returns, the
@@ -10,98 +12,81 @@ else is calculated in the browser.
 - **Optimise**: choose one to three numbers of your strategy and a range for each. The app shows every
   combination in a heatmap, then tunes on one period and trades the next one, again and again, so you see
   results on prices the tuning never saw.
-- **My strategies**: save, rename, duplicate, delete and compare strategies. They are stored in this
-  browser only.
+- **My strategies**: save, rename, duplicate and delete strategies, and compare up to four side by side.
+  They are stored in your browser only, so each device has its own list.
 
 Every result comes with one plain summary of three checks: enough trades, sensitivity to small changes of
 the settings, and performance on prices it was not tuned on.
 
 ## Quick start
 
-Requires Node 22.13 or newer (`.nvmrc` pins 22).
+Requires Node 22.13 or newer.
 
 ```bash
 npm install && npm run dev
 ```
 
-Open <http://localhost:5173>. A small dev middleware serves the same market-data function as the deployed site.
-
-Other commands:
+Open <http://localhost:5173>. The dev server also serves the market-data function, so you get real prices.
 
 | Command | What it does |
 | --- | --- |
-| `node scripts/check-live-data.mjs <site url>` | Check that a deployed site serves real, recent prices. |
-| `npm test` | Unit tests: indicators, backtester, shared account, optimiser, rules, reports, Pine export and the data function. |
+| `npm test` | Run the tests. |
+| `npm run typecheck` | Type-check the app and the tests. |
 | `npm run build` | Type-check, then build to `dist/`. |
-| `npm run preview` | Serve the production build locally. |
-
-**Real prices or an error.** If prices cannot be loaded, the run stops and says why. The app never replaces
-them with made-up ones. To try it without real data, switch on *Demo data*; those results are labelled.
+| `npm run preview` | Serve the build locally, without the market-data function (use *Demo data*). |
+| `node scripts/check-live-data.mjs <site url>` | Check that a deployed site serves real, recent prices. |
 
 ## Deploy
 
-**Vercel.** Import the repository; the Vite preset is detected and `api/market-data.ts` becomes the function.
-Pushes to the production branch go live, and other branches get a preview deployment.
+**Vercel** (what the live site uses): import the repository and accept the detected settings. Pushes to the
+production branch go live; other branches get a preview.
 
-`.github/workflows/live-data.yml` runs `scripts/check-live-data.mjs` against the live site after each
-production deploy and once a day, and fails when the site has no real prices. Set the repository variable
-`SITE_URL` if the address changes. GitHub only runs it once it is on the default branch.
+**Netlify** also works: import the repository, and `netlify.toml` holds the settings.
 
-**Netlify.**
+No environment variables are required. Set `VITE_MARKET_DATA_URL` to use a market-data function hosted elsewhere.
 
-1. Push this repository to GitHub.
-2. In Netlify choose **Add new site → Import an existing project → GitHub** and pick the repository.
-3. Accept the detected settings. They come from `netlify.toml`:
-   - Build command: `npm run build`
-   - Publish directory: `dist`
-   - Functions directory: `netlify/functions`
-4. Click **Deploy**. Every push to the production branch redeploys; pull requests get deploy previews.
-
-No environment variables or API keys are required. Optional: set `VITE_MARKET_DATA_URL` to point a build at a
-function hosted elsewhere.
-
-CLI alternative: `npx netlify login`, `npx netlify init`, then `npx netlify deploy --build --prod`.
+`.github/workflows/live-data.yml` checks once a day, and after every production deploy, that the live site
+serves real prices. Set the repository variable `SITE_URL` if the address changes.
 
 ## How it works
 
-### Market data function
+### Prices
 
-`GET /api/market-data?symbols=BTC-USD,NVDA&interval=1d&range=2y`
+| | Crypto (`BTC-USD`) | Stocks, ETFs, currencies |
+| --- | --- | --- |
+| Source | Binance, or Yahoo Finance when Binance does not have the pair | Yahoo Finance |
+| Daily candles | From August 2017, or the coin's listing | From 1990 at the earliest |
+| 1h and 4h | Same as daily | About the last two years |
+| 15m and 30m | Same as daily | The last 60 days |
 
-| Parameter | Values |
-| --- | --- |
-| `symbols` | Comma-separated tickers, up to 10. `BASE-USD` pairs go to Binance, falling back to Yahoo. Everything else goes to Yahoo. |
-| `interval` | `15m`, `30m`, `1h`, `4h`, `1d` |
-| `range` | `1y`, `2y`, `5y`, ending now |
-| `start`, `end` | Exact dates in ms instead of `range`, at most 50,000 candles |
+- One backtest covers at most 45,000 candles per ticker: about 1.3 years of 15-minute candles or 5 years of
+  hourly ones.
+- `BTC-USD` is tested on Binance's `BTCUSDT`.
+- Daily stock prices are adjusted for splits and dividends.
+- If prices cannot be loaded, the run stops and says why. Made-up prices are only used when you switch on
+  *Demo data*, and those results are labelled.
 
-The response is columnar JSON with CORS headers: `{ interval, range, generatedAt, series: { SYMBOL: { symbol,
-source, venueSymbol, t, o, h, l, c, v } }, errors }`. `t` is the bar open time in UTC milliseconds, normalised so venues
-line up: daily bars sit at 00:00 UTC of the exchange-local date, hourly bars at the top of the hour, and 4h
-bars in UTC-aligned buckets. `15m` loads at most `1y` and `30m` at most `2y` (about 35,000 crypto
-candles; longer requests get a 400). Yahoo serves 15m / 30m history for the last 60 days only and hourly
-history for about 730 days, so stock requests longer than that are shortened (the response carries a
-`note`). Crypto pairs come from Binance and get the full range. Daily Yahoo candles are
-**dividend-adjusted** (every price of a candle is scaled by `adjclose / close`), so a long position earns the
-dividends Buy & Hold earns and ex-dividend gaps are not mistaken for price moves.
+The function is `GET /api/market-data?symbols=BTC-USD,NVDA&interval=1d&start=<ms>&end=<ms>`, for up to 10
+tickers and 50,000 candles each. Its other options are described at the top of `server/marketData.ts`.
 
 ### Rules
 
 An entry or exit rule is "any of these blocks", and a block is "all of these conditions": `(A and B) or C`.
 Buying and shorting have their own entry and exit rules. Every trade can also have a stop, a target, a
-trailing stop, a move of the stop to the entry price and a time limit; all of them are optional. The
+trailing stop, a move of the stop to the entry price and a time limit; all of them are optional. The 26
 conditions are listed in `src/engine/ruleCatalog.ts`, which the rule builder, the optimiser and the checks
 all read. Many adjustable numbers give a warning, not an error.
 
 ### Backtester
 
-- Signals are read on the close of a candle and filled at the next open. Up to three times the longest
-  indicator length (at least 250 candles) is loaded before the start date to warm the indicators up.
+- Signals are read on the close of a candle and filled at the next open. Three times the longest
+  indicator length (at least 250 candles) is loaded, where it exists, before the start date to warm the indicators up.
 - Every fill pays the fee (default 0.1%) and slippage: the larger of a fixed minimum (default 0.05%) and a
   multiple of ATR(14) (default 0.03 ×, never below 0.02 ×).
 - Strategies that also short pay financing: funding on crypto positions (default 0.01% per 8 hours), a
   borrow fee on short stocks (default 2% a year).
-- Positions use as much of the account as fits, or risk a fixed percentage at the stop. There is no leverage.
+- Positions use as much of the account as fits, or risk a fixed percentage at the stop
+  (which needs a stop). There is no leverage.
 - Stops and targets are checked inside each candle. A gap through a level fills at the open. If one candle
   touches both, the stop is assumed to come first.
 - An opposite entry signal closes a position and opens the other side.
@@ -124,18 +109,25 @@ walked in time order; a closed market keeps its last price. Buy & Hold splits th
 
 ## Read this before trusting a result
 
-- **Trying many ideas finds lucky ones.** The checks cover one strategy at a time. They cannot know how many
-  others you tried on the same dates before.
+- **Trying many ideas finds lucky ones.** The checks look at one strategy at a time and do not know how many
+  others you tried on the same dates.
 - **A good walk-forward result is not a promise.** It covers one past. Paper trade before using real money.
 - **Tickers that exist today are the survivors.** Testing well-known coins and stocks flatters every
   buy-side strategy.
-- **Crypto is tested on the USDT pair** (`BTC-USD` uses `BTCUSDT` on Binance).
-- **The Pine Script gives similar numbers, not identical ones.** TradingView uses its own prices and
-  estimates some costs differently; the differences are listed at the top of each script. The tests run the
-  script with a small interpreter against the engine, not on TradingView itself. A script trades the one
-  ticker on your chart, not a shared account.
+- **The Pine Script gives similar numbers, not identical ones.** The differences are listed at the top of each
+  script. The tests compare it with the engine through a small interpreter, not on TradingView itself. A
+  script trades the one ticker on your chart, not a shared account.
 
-`docs/AUDIT.md` is the audit of the earlier automatic strategy finder, which this version replaced.
+### Known limitations
+
+- Yahoo's candle of the current day or hour counts as closed while it is still forming, so the last candle and
+  *Next signal* can still change.
+- The check on unseen prices shows Buy & Hold but does not rate against it: "good" can mean less than holding.
+- The summary does not estimate how likely a result is by luck.
+- The optimiser loads earlier candles for the current settings, not for the longest length it tries. Lengths
+  far above the current one can start late and give different numbers on the Backtest page.
+- Index tickers that start with `^`, such as `^GSPC`, are not accepted. Use an ETF such as `SPY`.
+- There are no limit or stop entry orders, no scaling in or out, no leverage and no rules across timeframes.
 
 ## Project layout
 
@@ -155,10 +147,12 @@ src/engine/nextSignal.ts          What the strategy says about the next candle
 src/engine/strategyAst.ts         The one compiled form of a condition
 src/engine/strategyPine.ts, pine.ts  Pine Script export
 src/workers/strategy.worker.ts    Runs the optimiser and the checks off the page
+src/data/                         Price loader and demo prices
 src/lib/                          Setup, loading and running, report, summary, saved strategies
 src/App.tsx                       Header and the three pages (BacktestPage, OptimisePage, StrategiesPage)
 src/components/                   Page parts; ui/ holds the generated shadcn/ui primitives
 tests/                            Vitest suites
+docs/AUDIT.md                     Audit of the automatic strategy finder that this version replaced (history only)
 ```
 
 TypeScript is pinned to 5.9 because Netlify CLI's dev server loads the project's `typescript` package and
