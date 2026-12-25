@@ -19,6 +19,12 @@
   framework = "#custom"
   autoLaunch = false
 
+# The app calls /api/market-data on every host.
+[[redirects]]
+  from = "/api/market-data"
+  to = "/.netlify/functions/market-data"
+  status = 200
+
 # Single-page-app fallback. Functions (/.netlify/functions/*) and real files take precedence.
 [[redirects]]
   from = "/*"

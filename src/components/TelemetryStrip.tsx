@@ -227,7 +227,7 @@ export default function TelemetryStrip({ status, telemetry, benchmarkSharpe, con
                 className={cn('h-6 max-w-full rounded-md px-2 text-xs font-semibold', context.simulated ? 'border-warn/40 bg-warn/10 text-warn' : 'border-up/40 bg-up/10 text-up')}
               >
                 <Database />
-                <span className="truncate">{context.simulated ? 'Simulated · offline fallback' : `Live · ${context.venue}`}</span>
+                <span className="truncate">{context.simulated ? 'Demo · simulated prices' : `Live · ${context.venue}`}</span>
               </Badge>
               <div
                 className="num mt-1.5 truncate text-xs text-muted-foreground"
@@ -247,7 +247,7 @@ export default function TelemetryStrip({ status, telemetry, benchmarkSharpe, con
                 <Database />
                 Not loaded
               </Badge>
-              <div className="mt-1.5 text-xs text-muted-foreground">Binance + Yahoo Finance via Netlify Function</div>
+              <div className="mt-1.5 text-xs text-muted-foreground">Binance + Yahoo Finance</div>
             </>
           )}
         </Tile>

@@ -71,6 +71,8 @@ export interface RunConfig {
   maPeriods: MaPeriodSearch;
   /** Ignore the IndexedDB candle cache and download the whole range on the next run. */
   forceRefreshData: boolean;
+  /** Run on simulated demo prices instead of real ones. */
+  demoData: boolean;
   /** search – find strategies (the default) · manual – backtest the strategy built in the Strategy Builder. */
   runMode: RunMode;
   /** The Strategy Builder's strategy (null = start from the hypothesis's default). */
@@ -132,6 +134,7 @@ export const DEFAULT_CONFIG: RunConfig = {
   // Every EMA / SMA length is tried; the plateau check still looks a ×√2 step away (see genome.ts).
   maPeriods: 'integer',
   forceRefreshData: false,
+  demoData: false,
   runMode: 'search',
   manualGenome: null,
   ...PRESETS[0].patch,
@@ -292,11 +295,10 @@ export interface RunContext {
   windowStart: number;
   windowEnd: number;
   sources: DataSource[];
-  /** True when the offline fallback generator supplied the candles. */
+  /** True for a demo run on simulated prices. */
   simulated: boolean;
   /** True for a "Test my own strategy" run: one hand-built strategy, no search. */
   manual: boolean;
-  fallbackReason: string | null;
   notes: string[];
 }
 

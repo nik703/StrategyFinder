@@ -295,6 +295,7 @@ export default function ControlBar({ config, onChange, savedTickers, onSaveTicke
   const listId = useId();
   const fundingId = useId();
   const refreshId = useId();
+  const demoId = useId();
   const busy = status === 'loading' || status === 'optimizing';
   const isPreset = (PRESET_TICKERS as readonly string[]).includes(config.symbol);
   // A ticker with its own chip (preset or saved) is not repeated in the free-text field.
@@ -596,6 +597,12 @@ export default function ControlBar({ config, onChange, savedTickers, onSaveTicke
               <Switch id={refreshId} checked={config.forceRefreshData} disabled={busy} onCheckedChange={(checked) => onChange({ forceRefreshData: checked })} />
               <Label htmlFor={refreshId} className="text-sm font-normal text-secondary-foreground">
                 Force Refresh Data (ignore the candle cache on the next run)
+              </Label>
+            </div>
+            <div className="flex items-center gap-2" title="Try the app on prices it makes up itself. The results say nothing about real markets.">
+              <Switch id={demoId} checked={config.demoData} disabled={busy} onCheckedChange={(demoData) => onChange({ demoData })} />
+              <Label htmlFor={demoId} className="text-sm font-normal text-secondary-foreground">
+                Demo data (simulated prices)
               </Label>
             </div>
           </Group>

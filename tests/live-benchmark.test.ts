@@ -18,7 +18,7 @@
 
 import { writeFileSync } from 'node:fs';
 import { beforeAll, describe, it } from 'vitest';
-import handler from '../netlify/functions/market-data';
+import { handleMarketData as handler } from '../server/marketData';
 import { buildDataset } from '../src/data/basket';
 import { conditionFormula } from '../src/engine/describe';
 import { gaussian, mulberry32 } from '../src/engine/genome';
@@ -74,7 +74,7 @@ function request(message: WorkerRequest): WorkerResponse {
 }
 
 async function live(symbols: string[], interval: string, range: string): Promise<Record<string, CandleSeries>> {
-  const response = await handler(new Request(`http://localhost/.netlify/functions/market-data?symbols=${symbols.join(',')}&interval=${interval}&range=${range}`));
+  const response = await handler(new Request(`http://localhost/api/market-data?symbols=${symbols.join(',')}&interval=${interval}&range=${range}`));
   const body = (await response.json()) as MarketDataResponse;
   if (!response.ok) throw new Error(JSON.stringify(body).slice(0, 400));
   for (const symbol of symbols) if (!body.series[symbol]) throw new Error(`${symbol}: ${body.errors?.[symbol] ?? 'missing'}`);

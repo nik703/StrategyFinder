@@ -236,7 +236,7 @@ export default function App(): JSX.Element {
           queueProgress(snapshot);
           // Persist this run's trials as they accrue (at most once a second), so a reload keeps them.
           const now = Date.now();
-          if (contextRef.current && now - lastLedgerWrite.current >= 1000) {
+          if (contextRef.current && !contextRef.current.simulated && now - lastLedgerWrite.current >= 1000) {
             lastLedgerWrite.current = now;
             recordRunTrials(contextRef.current.trialWindow, contextRef.current.runId, snapshot.runTrials, contextRef.current.hypothesis);
           }
@@ -260,7 +260,10 @@ export default function App(): JSX.Element {
           setAnalyses({});
           setPendingAnalyses({});
           if (contextRef.current) {
-            recordRunTrials(contextRef.current.trialWindow, contextRef.current.runId, snapshot.runTrials, contextRef.current.hypothesis);
+            // Demo prices are not market data: trying strategies on them uses up nothing.
+            if (!contextRef.current.simulated) {
+              recordRunTrials(contextRef.current.trialWindow, contextRef.current.runId, snapshot.runTrials, contextRef.current.hypothesis);
+            }
             persistRun(contextRef.current, strategies, null);
             setLedgerVersion((v) => v + 1);
           }
@@ -285,7 +288,7 @@ export default function App(): JSX.Element {
           });
           // Persist the reveal: every later run whose holdout overlaps this one will be warned.
           if (contextRef.current) {
-            recordHoldoutReveal(contextRef.current.holdoutWindow, locked.id);
+            if (!contextRef.current.simulated) recordHoldoutReveal(contextRef.current.holdoutWindow, locked.id);
             // The saved run keeps the locked strategy (with its revealed holdout) in place of its sealed version.
             const saved = savedRuns().find((run) => run.id === contextRef.current?.runId);
             if (saved) saveRun({ ...saved, lockedId: locked.id, strategies: saved.strategies.map((s) => ((s as StrategyResult).id === locked.id ? locked : s)) });
@@ -365,7 +368,7 @@ export default function App(): JSX.Element {
       const symbols = [...new Set([...tradedSymbols, ...pool.symbols])];
       // Closed candles come from the IndexedDB cache; only the ones that closed since are downloaded
       // (the whole range with "Force Refresh Data", which applies to this one run).
-      const loaded = await loadMarketData(symbols, config.interval, config.range, { forceRefresh: config.forceRefreshData });
+      const loaded = await loadMarketData(symbols, config.interval, config.range, { forceRefresh: config.forceRefreshData, demo: config.demoData });
       if (config.forceRefreshData) updateConfig({ forceRefreshData: false });
       if (runId !== runIdRef.current) return; // cancelled while downloading
       const dataset = buildDataset(loaded.series, assets.components);
@@ -414,16 +417,15 @@ export default function App(): JSX.Element {
         windowStart: dataset.data.t[0],
         windowEnd: dataset.data.t[bars - 1],
         sources: dataset.sources,
-        simulated: loaded.usedFallback,
+        simulated: loaded.simulated,
         manual: manualGenome !== null,
-        fallbackReason: loaded.fallbackReason,
         notes: [...loaded.notes, ...cacheNotes(loaded.cache)],
       };
       contextRef.current = runContext;
       setContext(runContext);
       // The run's own candles seed the Next Entry Forecast until the user refreshes them.
       setSnapshot(
-        buildSnapshot(loaded.series, runContext, { simulated: loaded.usedFallback, fallbackReason: loaded.fallbackReason }),
+        buildSnapshot(loaded.series, runContext, { simulated: loaded.simulated }),
       );
 
       const worker = new Worker(new URL('./workers/optimizer.worker.ts', import.meta.url), { type: 'module' });
@@ -553,15 +555,8 @@ export default function App(): JSX.Element {
     const unique = [...new Set(symbols.map((symbol) => symbol.trim().toUpperCase()).filter(Boolean))].slice(0, 8);
     setCrossMarket((current) => ({ ...current, [strategy.id]: { status: 'loading', symbols: unique } }));
     try {
-      const loaded = await loadMarketData(unique, runContext.interval, runContext.range);
+      const loaded = await loadMarketData(unique, runContext.interval, runContext.range, { demo: runContext.simulated });
       if (runId !== runIdRef.current || workerRef.current !== worker) return;
-      if (loaded.usedFallback !== runContext.simulated) {
-        throw new Error(
-          runContext.simulated
-            ? 'This run used simulated data, but the check could load live candles – live and simulated prices cannot be compared.'
-            : `Could not load live candles for every market (${loaded.fallbackReason ?? 'unknown error'}).`,
-        );
-      }
       const datasets: NamedDataset[] = unique.map((symbol) => ({ symbol, data: buildDataset(loaded.series, [{ symbol, weight: 1 }]).data }));
       const request: WorkerRequest = {
         type: 'cross-market',
@@ -718,9 +713,8 @@ export default function App(): JSX.Element {
           <Alert className="border-warn/35 bg-warn/10 text-warn">
             <TriangleAlert />
             <AlertDescription className="block text-current">
-              <span className="font-semibold">Simulated market data.</span> The market-data function could not supply live candles, so the
-              built-in generator produced realistic placeholder prices. Results are illustrative only.
-              {context.fallbackReason && <span className="num mt-0.5 block truncate text-xs opacity-80">Reason: {context.fallbackReason}</span>}
+              <span className="font-semibold">Demo data.</span> These prices are made up by the app, because demo data is switched on. The results say
+              nothing about real markets.
             </AlertDescription>
           </Alert>
         )}

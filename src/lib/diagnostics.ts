@@ -42,7 +42,7 @@ export interface DiagnosticsInput {
   crossMarket: CrossMarketReport | null;
   /** Strategies tried on this data window (all runs). */
   trials: number;
-  /** True when the run used simulated fallback candles. */
+  /** True when the run used simulated demo candles. */
   simulated?: boolean;
 }
 
@@ -256,7 +256,7 @@ export function strategyVerdict(input: DiagnosticsInput): StrategyVerdict {
   }
   const ambiguous = s.search.trades > 0 ? s.search.ambiguousTrades / s.search.trades : 0;
   if (ambiguous > 0.1) risks.push(`${pct(ambiguous)} of trades hit the stop and the target in the same candle; the stop was assumed to fill first.`);
-  if (input.simulated) risks.push('Simulated fallback data: re-run on live market data before drawing conclusions.');
+  if (input.simulated) risks.push('Simulated demo data: re-run on live market data before drawing conclusions.');
 
   let tone: VerdictTone;
   let headline: string;

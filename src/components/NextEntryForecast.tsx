@@ -316,7 +316,7 @@ export default function NextEntryForecast({ className, genome, settings, snapsho
       {snapshot?.simulated && (
         <Alert className="mt-3 border-warn/40 bg-warn/10 text-warn">
           <TriangleAlert />
-          <AlertDescription className="text-current">Live candles were unavailable, so these levels come from simulated prices and are not tradable.</AlertDescription>
+          <AlertDescription className="text-current">This run used demo data, so these levels come from simulated prices and are not tradable.</AlertDescription>
         </Alert>
       )}
       {(error || primary?.error) && (

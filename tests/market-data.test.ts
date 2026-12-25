@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import handler from '../netlify/functions/market-data';
+import { handleMarketData as handler } from '../server/marketData';
 import type { MarketDataResponse } from '../src/types/trading';
 
 const HOUR = 3_600_000;
@@ -57,7 +57,7 @@ function mockFetch(route: (url: URL) => Response | Promise<Response>): ReturnTyp
 }
 
 const call = (query: string, method = 'GET'): Promise<Response> =>
-  handler(new Request(`https://example.netlify.app/.netlify/functions/market-data${query}`, { method }));
+  handler(new Request(`https://example.com/api/market-data${query}`, { method }));
 
 afterEach(() => {
   vi.unstubAllGlobals();

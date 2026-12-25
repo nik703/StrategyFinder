@@ -49,7 +49,7 @@ export interface PineContext {
   benchmarkRoi: number;
   /** Instrument and venue the strategy was tested on, e.g. "XRPUSDT on Binance". */
   venue: string;
-  /** True when the optimisation ran on simulated fallback data. */
+  /** True when the optimisation ran on simulated demo data. */
   simulatedData: boolean;
 }
 
@@ -364,7 +364,7 @@ export function generatePineScript(result: StrategyResult, ctx: PineContext): st
     `//  Costs        : ${settings.feePct}% fee + ${settings.slippagePct}% slippage per side` +
       ((settings.slippageAtrMult ?? 0) > 0 ? ` (StrategyFinder: at least ${settings.slippageAtrMult} x ATR(14)% slippage)` : ''),
     '//',
-    `//  StrategyFinder results${ctx.simulatedData ? ' (SIMULATED fallback data - re-validate on real data)' : ''}:`,
+    `//  StrategyFinder results${ctx.simulatedData ? ' (SIMULATED demo data - re-validate on real data)' : ''}:`,
     `//    Train        : ${metricsLine(result.train)}`,
     `//    Validation   : ${metricsLine(result.validation)}`,
     `//    Holdout      : ${result.holdout ? metricsLine(result.holdout) : 'not revealed yet (sealed until this strategy is locked)'}`,

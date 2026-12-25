@@ -26,7 +26,6 @@ export interface MarketSnapshot {
   /** When the candles were fetched (ms). */
   fetchedAt: number;
   simulated: boolean;
-  fallbackReason: string | null;
   venue: string;
 }
 
@@ -42,7 +41,7 @@ export function snapshotSymbols(ctx: SnapshotContext): string[] {
 export function buildSnapshot(
   series: Readonly<Record<string, CandleSeries>>,
   ctx: SnapshotContext,
-  meta: { simulated: boolean; fallbackReason: string | null; fetchedAt?: number },
+  meta: { simulated: boolean; fetchedAt?: number },
 ): MarketSnapshot {
   const single = (symbol: string): OHLCV => buildDataset(series, [{ symbol, weight: 1 }]).data;
   const assets: ForecastAsset[] = [];
@@ -61,13 +60,12 @@ export function buildSnapshot(
     assets,
     fetchedAt: meta.fetchedAt ?? Date.now(),
     simulated: meta.simulated,
-    fallbackReason: meta.fallbackReason,
     venue: venueLabel(traded),
   };
 }
 
-/** Fetch the latest candles through the normal data pipeline (live, or the offline fallback). */
-export async function fetchSnapshot(ctx: SnapshotContext): Promise<MarketSnapshot> {
-  const loaded = await loadMarketData(snapshotSymbols(ctx), ctx.interval, ctx.range);
-  return buildSnapshot(loaded.series, ctx, { simulated: loaded.usedFallback, fallbackReason: loaded.fallbackReason });
+/** Fetch the latest candles through the normal data pipeline (simulated again for a demo run). */
+export async function fetchSnapshot(ctx: SnapshotContext & Pick<RunContext, 'simulated'>): Promise<MarketSnapshot> {
+  const loaded = await loadMarketData(snapshotSymbols(ctx), ctx.interval, ctx.range, { demo: ctx.simulated });
+  return buildSnapshot(loaded.series, ctx, { simulated: loaded.simulated });
 }

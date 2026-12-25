@@ -1,0 +1,28 @@
+# Checks that the deployed site serves real market prices: after every production deploy reported by
+# Vercel, and once a day. Set the repository variable SITE_URL if the site moves.
+name: Live data check
+
+on:
+  status:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: >-
+      github.event_name != 'status' ||
+      (github.event.context == 'Vercel' && github.event.state == 'success' &&
+      contains(github.event.branches.*.name, github.event.repository.default_branch))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/check-live-data.mjs "$SITE_URL"
+        env:
+          SITE_URL: ${{ vars.SITE_URL || 'https://strategy-finder-wheat.vercel.app' }}

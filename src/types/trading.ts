@@ -2,7 +2,7 @@
  * Shared type contracts for StrategyFinder.
  *
  * These types are imported by the React UI, the optimisation Web Worker, the
- * pure TypeScript backtesting engine and (type-only) by the Netlify Function,
+ * pure TypeScript backtesting engine and (type-only) by the market-data function,
  * so the wire formats on both sides of every boundary stay in sync.
  */
 
@@ -86,7 +86,7 @@ export interface CandleSeries {
   venueSymbol?: string;
 }
 
-/** JSON body returned by `/.netlify/functions/market-data`. */
+/** JSON body returned by `/api/market-data`. */
 export interface MarketDataResponse {
   interval: Interval;
   range: HistoryRange;
@@ -718,7 +718,7 @@ export type WorkerRequest =
   /**
    * Lock ONE strategy of the final leaderboard as the run's answer and reveal its holdout.
    * Allowed once per run, only after the search has ended. `priorReveals` is how often this holdout
-   * period had already been revealed (from the persistent holdout log); `simulated` marks fallback data.
+   * period had already been revealed (from the persistent holdout log); `simulated` marks demo data.
    * Both stop the strategy from being rated Robust.
    */
   | { type: 'lock'; strategyId: string; priorReveals: number; simulated: boolean }

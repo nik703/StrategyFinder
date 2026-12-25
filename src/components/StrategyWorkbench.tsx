@@ -432,7 +432,7 @@ export default function StrategyWorkbench({
               <Alert className="border-warn/40 bg-warn/10 text-warn">
                 <Info />
                 <AlertDescription className="text-current">
-                  This run used simulated fallback candles, not real market data. Treat every number here as an illustration and re-run on live data
+                  This run used simulated demo candles, not real market data. Treat every number here as an illustration and re-run on live data
                   before drawing conclusions.
                 </AlertDescription>
               </Alert>

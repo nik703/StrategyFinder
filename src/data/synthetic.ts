@@ -1,8 +1,7 @@
 /**
- * Offline OHLCV fallback generator.
+ * Demo OHLCV generator: simulated prices, used only when demo data is switched on.
  *
- * Produces realistic, deterministic candles so the app is fully usable without
- * network access, without `netlify dev`, or when an upstream API rate-limits.
+ * Produces realistic, deterministic candles so the app can be tried without network access.
  *
  * The price process is a regime-switching geometric Brownian motion with
  * GARCH-style volatility clustering, fat-tailed shocks and a shared market

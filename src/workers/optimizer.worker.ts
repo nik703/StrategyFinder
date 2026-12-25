@@ -674,7 +674,7 @@ function stabilityGrid(s: Session, genome: StrategyGenome): StabilityGrid | null
  *             • profitable without its best trades, and the Monte Carlo stress test passed;
  *             • generalisation shown: a pooled multi-asset run, or a passed cross-market check;
  *             • the holdout period had never been revealed before (untouched data);
- *             • the run used live market data, not the simulated fallback.
+ *             • the run used live market data, not the simulated demo.
  *   Fragile – anything in between.
  */
 function judge(s: Session, report: RobustnessReport, result: StrategyResult): { verdict: Verdict; notes: string[] } {
@@ -719,7 +719,7 @@ function judge(s: Session, report: RobustnessReport, result: StrategyResult): { 
   if (lock !== null && lock.priorReveals > 0) {
     notes.push(`This holdout period had already been revealed ${lock.priorReveals} time${lock.priorReveals === 1 ? '' : 's'}: it is no longer untouched data.`);
   }
-  if (lock !== null && lock.simulated) notes.push('The run used simulated fallback data, not real market data.');
+  if (lock !== null && lock.simulated) notes.push('The run used simulated demo data, not real market data.');
   return { verdict: notes.length === 0 ? 'Robust' : 'Fragile', notes };
 }
 
