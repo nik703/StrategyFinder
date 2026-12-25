@@ -23,6 +23,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node scripts/check-live-data.mjs "$SITE_URL"
+      # A preview of the same commit can be ready before the live site is, so try for a few minutes.
+      - run: |
+          for attempt in 1 2 3 4 5; do
+            node scripts/check-live-data.mjs "$SITE_URL" && exit 0
+            [ "$attempt" = 5 ] || sleep 45
+          done
+          exit 1
         env:
           SITE_URL: ${{ vars.SITE_URL || 'https://strategy-finder-wheat.vercel.app' }}
