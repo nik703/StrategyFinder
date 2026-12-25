@@ -160,7 +160,7 @@ export function SelectField<T extends string>({
     <div className={className}>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
       <Select value={value} onValueChange={(next) => onChange(next as T)} disabled={disabled}>
-        <SelectTrigger id={id} aria-label={label} className={cn('h-9 min-w-[140px]', triggerClassName)}>
+        <SelectTrigger id={id} aria-label={label} className={cn('min-w-[140px] data-[size=default]:h-9', triggerClassName)}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>

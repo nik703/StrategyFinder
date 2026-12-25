@@ -19,7 +19,7 @@ function ConditionRow({ condition, onChange, onRemove, disabled }: { condition: 
   return (
     <div className="flex flex-wrap items-end gap-2">
       <Select value={kind.id} onValueChange={(id) => onChange((RULE_KINDS.find((entry) => entry.id === id) ?? kind).create())} disabled={disabled}>
-        <SelectTrigger aria-label="Condition" className="h-9 w-full sm:w-[270px]">
+        <SelectTrigger aria-label="Condition" className="w-full data-[size=default]:h-9 sm:w-[270px]">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -36,7 +36,7 @@ function ConditionRow({ condition, onChange, onRemove, disabled }: { condition: 
         </SelectContent>
       </Select>
       <Select value={condition.op} onValueChange={(op) => onChange(withOp(condition, op as CmpOp))} disabled={disabled}>
-        <SelectTrigger aria-label="Comparison" className="h-9 w-[140px]">
+        <SelectTrigger aria-label="Comparison" className="w-[140px] data-[size=default]:h-9">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -80,7 +80,7 @@ function RuleNumber({ field, value, onChange, disabled, suffix }: { field: Field
       suffix={suffix}
       onChange={(next) => onChange(field.step === 1 && field.key !== 'level' ? Math.round(next) : next)}
       disabled={disabled}
-      className="w-[104px]"
+      className="w-[96px]"
     />
   );
 }

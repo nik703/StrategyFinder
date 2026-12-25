@@ -2,7 +2,7 @@
   "name": "strategy-finder",
   "private": true,
   "version": "1.0.0",
-  "description": "Discover, backtest and optimize algorithmic trading strategies for stocks, crypto and weighted baskets. Runs entirely in the browser with a Netlify serverless market-data proxy.",
+  "description": "Backtest, tune and compare your own trading strategies for stocks and crypto, in the browser.",
   "type": "module",
   "engines": {
     "node": ">=22.13.0"

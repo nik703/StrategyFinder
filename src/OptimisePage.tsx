@@ -39,7 +39,7 @@ export interface TunedResult extends OptimiseResult {
   nearby: NearbyResult[] | null;
 }
 
-const nameOf = (parameter: StrategyParameter): string => `${parameter.context}, ${parameter.label.toLowerCase()}`;
+const nameOf = (parameter: StrategyParameter): string => `${parameter.label} (${parameter.context})`;
 
 /** Half to one and a half times the current value, in about eight steps that include it. */
 function suggest({ id, value, min, max, step }: StrategyParameter): SettingRange {

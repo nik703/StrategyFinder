@@ -1,5 +1,5 @@
 /**
- * Theme tokens for canvas drawing. Chart.js paints on a <canvas>, which cannot read CSS variables,
+ * Theme tokens for canvas drawing. lightweight-charts paints on a <canvas>, which cannot read CSS variables,
  * so charts resolve the shadcn/ui theme tokens (`--primary`, `--muted-foreground`, …) defined in
  * `index.css` to concrete colours at render time. DOM elements should use the Tailwind classes
  * (`text-muted-foreground`, `bg-card`, …) or `var(--token)` directly instead.

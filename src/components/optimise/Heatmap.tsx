@@ -26,7 +26,7 @@ export default function Heatmap({ cells, ranges, names, goal, selected, onSelect
   useEffect(() => setLayer(Math.max(0, selected) % layers.length), [selected, layers.length]);
   // The colour scale covers all layers, so moving the slider does not repaint the same number.
   const strongest = useMemo(() => Math.max(1e-9, ...cells.map((cell) => (cell.result ? Math.abs(goalValue(cell.result, goal)) : 0))), [cells, goal]);
-  const show = (value: number): string => (goal === 'return' ? fmtPct(value, false, 0) : fmtNum(value));
+  const show = (value: number): string => (goal === 'return' ? fmtPct(value, false, 0) : fmtNum(value)).replace(/^-(0(?:\.0+)?%?)$/, '$1');
 
   return (
     <div className="space-y-3">

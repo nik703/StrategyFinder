@@ -4,7 +4,7 @@ import { Info, Loader2, Play, Save, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import BacktestResults from './components/backtest/BacktestResults';
 import BacktestSettings from './components/backtest/BacktestSettings';
@@ -94,21 +94,19 @@ export default function BacktestPage({ setup, onChange, run, onRun, saved, onSav
         <CardHeader>
           <CardTitle>Your rules</CardTitle>
           <CardDescription>Signals are read when a candle closes and traded at the next open.</CardDescription>
-          <CardAction className="col-span-full col-start-1 row-span-1 row-start-3 mt-2 justify-self-start sm:col-span-1 sm:col-start-2 sm:row-span-2 sm:row-start-1 sm:mt-0 sm:justify-self-end">
-            <div className="flex flex-wrap items-center gap-2">
-              <Input value={name} onChange={(event) => setName(event.target.value)} maxLength={MAX_NAME} placeholder="Name this strategy" aria-label="Strategy name" className="h-9 w-[190px]" />
-              <Button variant="outline" onClick={() => onSave(name, false)} disabled={saved !== null && !unsaved}>
-                <Save /> {saved && !unsaved ? 'Saved' : 'Save'}
-              </Button>
-              {saved && unsaved && (
-                <Button variant="ghost" onClick={() => onSave(name, true)}>
-                  Save as new
-                </Button>
-              )}
-            </div>
-          </CardAction>
         </CardHeader>
         <CardContent className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <Input value={name} onChange={(event) => setName(event.target.value)} maxLength={MAX_NAME} placeholder="Name this strategy" aria-label="Strategy name" className="h-9 w-[190px]" />
+            <Button variant="outline" onClick={() => onSave(name, false)} disabled={saved !== null && !unsaved}>
+              <Save /> {saved && !unsaved ? 'Saved' : 'Save'}
+            </Button>
+            {saved && unsaved && (
+              <Button variant="ghost" onClick={() => onSave(name, true)}>
+                Save as new
+              </Button>
+            )}
+          </div>
           {!stored && <p className="text-sm text-warn">This browser does not allow saving, so your strategies are lost when you close the page.</p>}
           <RuleBuilder strategy={setup.strategy} onChange={(strategy) => onChange({ strategy })} disabled={loading} />
         </CardContent>

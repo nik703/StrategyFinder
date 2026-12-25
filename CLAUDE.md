@@ -15,8 +15,8 @@ StrategyFinder's UI is built on **shadcn/ui** (Radix primitives, `radix-nova` st
   ```
 
 - Use icons from `lucide-react` only. Do not add other icon sets or inline SVG icons.
-- App-level building blocks composed from those primitives (`Panel`, `SelectField`, `SliderField`,
-  `NumberField`, `Segmented`, `Pill`, `InfoTip`, `StepHeader`, …) live in `src/components/common.tsx`.
+- App-level building blocks composed from those primitives (`SelectField`, `SliderField`,
+  `NumberField`, `Segmented`, `InfoTip`, `LineKey`) live in `src/components/common.tsx`.
   Reuse them before writing a new wrapper.
 
 ## 2. Check `src/components/ui/` first, then add missing primitives with the CLI
@@ -49,16 +49,18 @@ StrategyFinder's UI is built on **shadcn/ui** (Radix primitives, `radix-nova` st
 - Do not use hex/rgb values or raw Tailwind palette classes (`bg-slate-900`, `text-gray-400`, …) in
   components. Add a new token to `index.css` (both `:root` and `.dark`, plus the `@theme inline`
   mapping) if one is genuinely missing.
-- In SVG and inline styles use `var(--token)`. Canvas charts (Chart.js) cannot read CSS variables:
-  resolve tokens with `themeColor` / `chartPalette` from `@/lib/theme`.
+- In SVG and inline styles use `var(--token)`. Canvas charts (lightweight-charts) cannot read CSS variables:
+  resolve tokens with `canvasColor` from `@/lib/theme`.
 
 ## Scope boundaries
 
-The UI layer must not change trading logic. Backtesting math (`src/engine/backtester.ts`,
-`src/lib/stats.ts`), the genetic optimiser and worker protocols (`src/workers/*`,
-`src/engine/evaluation.ts`, `src/types/trading.ts`), `src/engine/nextEntrySolver.ts` and the Pine
-Script v5 exporter (`src/engine/pine.ts`) are owned by the engine. UI changes only read their
-outputs.
+Trading logic lives in `src/engine/` and never in components. The UI calls `runAccount`
+(`src/engine/account.ts`), `src/engine/optimiser.ts` and `src/engine/nextSignal.ts` and only shows
+their outputs. `src/engine/portfolio.ts` must keep giving the same result as the one-market
+simulation in `src/engine/backtester.ts`, and the Pine export (`src/engine/strategyPine.ts`) must
+follow both; tests compare them. A new condition is added to `src/engine/ruleCatalog.ts`,
+`strategyAst.ts`, `describe.ts` and `pine.ts`. Saved strategies must stay readable: raise
+`STRATEGY_VERSION` and migrate when `src/types/strategy.ts` changes shape.
 
 ## Checks before committing
 
