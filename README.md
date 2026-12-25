@@ -152,7 +152,6 @@ src/lib/                          Setup, loading and running, report, summary, s
 src/App.tsx                       Header and the three pages (BacktestPage, OptimisePage, StrategiesPage)
 src/components/                   Page parts; ui/ holds the generated shadcn/ui primitives
 tests/                            Vitest suites
-docs/AUDIT.md                     Audit of the automatic strategy finder that this version replaced (history only)
 ```
 
 TypeScript is pinned to 5.9 because Netlify CLI's dev server loads the project's `typescript` package and
