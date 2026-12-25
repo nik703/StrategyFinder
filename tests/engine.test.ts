@@ -692,10 +692,9 @@ describe('backtester', () => {
         for (let k = 0; k < n; k++) b[k] &= c[k];
       }
       if (conditions.length > 1) pairs++;
-      for (let k = 0; k < n; k++) {
-        if (k < limit) expect(out[k]).toBe(a[k] & b[k]);
-        else expect(out[k]).toBe(7);
-      }
+      // One comparison per strategy: an assertion per candle took longer than the test timeout.
+      const expected = a.map((value, k) => (k < limit ? value & b[k] : 7));
+      expect(Buffer.compare(out, expected), `strategy ${i}, limit ${limit}`).toBe(0);
     }
     expect(pairs).toBeGreaterThan(200);
   });

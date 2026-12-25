@@ -1,5 +1,5 @@
 /**
- * The finder's action bar (sticky): the primary "1-Click Run" button that launches a scan with the
+ * The finder's action bar at the top of the page: the primary "1-Click Run" button that launches a scan with the
  * active preset, Stop, the trial-budget meter of the selected data window (Progress + Badge, with an
  * Alert banner once the budget degrades significance or is spent), the "Reset Runs & Clear Cache"
  * button with its Dialog confirmation, the Export / Import Snapshot (.json) controls, and the four-step
@@ -191,7 +191,7 @@ export default function TopActionBar({
   const manual = runMode === 'manual';
   const busy = status === 'loading' || status === 'optimizing';
   return (
-    <header className="sticky top-0 z-30 -mx-4 border-b border-border bg-background/90 px-4 py-2.5 backdrop-blur sm:-mx-6 sm:px-6">
+    <header className="border-b border-border pb-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
         <div className="flex flex-wrap items-center gap-2">
           {busy ? (

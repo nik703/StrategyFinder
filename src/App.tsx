@@ -10,6 +10,7 @@ import { lazy, Suspense, useCallback, useState } from 'react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import BacktestPage from './BacktestPage';
+import BackToTop from './components/BackToTop';
 import type { FinderRequest } from './FinderPage';
 import type { RunConfig } from './lib/config';
 
@@ -73,6 +74,7 @@ export default function App(): JSX.Element {
           )}
         </TabsContent>
       </Tabs>
+      <BackToTop />
     </TooltipProvider>
   );
 }

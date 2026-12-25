@@ -678,7 +678,7 @@ export default function FinderPage({ request = null }: { request?: FinderRequest
         stage={stage}
       />
 
-      <div id="step-setup" className="scroll-mt-20">
+      <div id="step-setup" className="scroll-mt-4">
         <ControlBar
           config={config}
           onChange={updateConfig}
@@ -689,7 +689,7 @@ export default function FinderPage({ request = null }: { request?: FinderRequest
         />
       </div>
 
-      <div id="step-scan" className="scroll-mt-20">
+      <div id="step-scan" className="scroll-mt-4">
         <TelemetryStrip
           maxEvaluations={context?.maxEvaluations ?? config.maxEvaluations}
           robustTarget={scanTarget}
@@ -761,7 +761,7 @@ export default function FinderPage({ request = null }: { request?: FinderRequest
         </Alert>
       )}
 
-      <div id="step-rank" className="scroll-mt-20">
+      <div id="step-rank" className="scroll-mt-4">
         <Leaderboard
           strategies={leaderboard}
           selectedId={displayed?.id ?? null}
@@ -784,7 +784,7 @@ export default function FinderPage({ request = null }: { request?: FinderRequest
         />
       )}
 
-      <div id="step-workbench" ref={workbenchRef} className="scroll-mt-20">
+      <div id="step-workbench" ref={workbenchRef} className="scroll-mt-4">
         {displayed && benchmark && context ? (
           <StrategyWorkbench
             strategy={displayed}

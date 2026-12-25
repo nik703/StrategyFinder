@@ -1,7 +1,7 @@
 /** The start page: choose a market, dates and rules, then see how that strategy would have done. */
 
 import { Info, Loader2, Play, TriangleAlert } from 'lucide-react';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -63,11 +63,19 @@ export default function BacktestPage({ onOpenChecks }: { onOpenChecks: (config: 
     });
   }, []);
 
+  /** Bring the results, or the reason there are none, into view: Run can be pressed far away from them. */
+  const [outcomes, setOutcomes] = useState(0);
+  const showOutcome = (): void => setOutcomes((count) => count + 1);
+  useEffect(() => {
+    if (outcomes > 0) resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [outcomes]);
+
   const run = async (): Promise<void> => {
     const window = resolveSetup(setup);
     const genome = manualGenomeFor(setup.config);
     if (!window.ok || genome === null) {
       setError(window.ok ? 'This market idea does not fit the chosen candles. Pick another idea or slower candles.' : window.error);
+      showOutcome();
       return;
     }
     setError(null);
@@ -99,13 +107,13 @@ export default function BacktestPage({ onOpenChecks }: { onOpenChecks: (config: 
           ...(!isCrypto(symbol) && interval === '1d' && !setup.config.demoData ? ['Daily stock prices are adjusted for splits and dividends.'] : []),
         ],
       });
-      requestAnimationFrame(() => resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     } catch (cause) {
       // Old results next to an error would look like the answer to the new question.
       setResult(null);
       setError(cause instanceof Error ? cause.message : 'The backtest failed.');
     } finally {
       setLoading(false);
+      showOutcome();
     }
   };
 
@@ -117,6 +125,11 @@ export default function BacktestPage({ onOpenChecks }: { onOpenChecks: (config: 
   };
 
   const stale = result !== null && result.setup !== setup;
+  const runButton = (
+    <Button size="lg" className="h-10 px-5 font-semibold" onClick={() => void run()} disabled={loading}>
+      {loading ? <Loader2 className="animate-spin" /> : <Play className="fill-current" />} {loading ? 'Loading prices…' : 'Run backtest'}
+    </Button>
+  );
   return (
     <div className="space-y-4">
       <Card className="gap-4">
@@ -124,51 +137,52 @@ export default function BacktestPage({ onOpenChecks }: { onOpenChecks: (config: 
           <CardTitle>Test a strategy</CardTitle>
           <CardDescription>Choose a market and dates, set your rules, and see how they would have done on real past prices.</CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-4">
+          {runButton}
           <BacktestSettings setup={setup} onConfig={setConfig} onDates={(dates) => setSetup((current) => ({ ...current, ...dates }))} disabled={loading} />
         </CardContent>
       </Card>
 
       <StrategyBuilder variant="backtest" config={setup.config} onChange={setConfig} disabled={loading} />
 
-      <div className="sticky bottom-0 z-20 -mx-4 flex flex-wrap items-center gap-3 border-t border-border bg-background/90 px-4 py-2.5 backdrop-blur sm:-mx-6 sm:px-6">
-        <Button size="lg" className="h-10 px-5 font-semibold" onClick={() => void run()} disabled={loading}>
-          {loading ? <Loader2 className="animate-spin" /> : <Play className="fill-current" />} {loading ? 'Loading prices…' : 'Run backtest'}
-        </Button>
+      <div className="flex flex-wrap items-center gap-3">
+        {runButton}
         {stale && <span className="text-sm text-warn">You changed the settings. Run again to update the results.</span>}
       </div>
 
-      {error && (
-        <Alert variant="destructive" className="border-down/40 bg-down/10">
-          <TriangleAlert />
-          <AlertDescription className="text-current">{error}</AlertDescription>
-        </Alert>
-      )}
+      <div ref={resultsRef} className="scroll-mt-4 space-y-4 empty:hidden">
+        {error && (
+          <Alert variant="destructive" className="border-down/40 bg-down/10">
+            <TriangleAlert />
+            <AlertDescription className="text-current">{error}</AlertDescription>
+          </Alert>
+        )}
 
-      {result && (
-        <div ref={resultsRef} className="scroll-mt-4 space-y-4">
-          {result.setup.config.demoData && (
-            <Alert className="border-warn/35 bg-warn/10 text-warn">
-              <TriangleAlert />
-              <AlertDescription className="text-current">Demo data: the app made these prices up. The results say nothing about real markets.</AlertDescription>
-            </Alert>
-          )}
-          {result.notes.length > 0 && (
-            <Alert>
-              <Info />
-              <AlertDescription className="text-xs">{result.notes.join(' ')}</AlertDescription>
-            </Alert>
-          )}
-          <BacktestResults
-            report={result.report}
-            title={result.title}
-            subtitle={result.subtitle}
-            fileName={result.fileName}
-            intraday={result.setup.config.interval !== '1d'}
-            onOpenChecks={openChecks}
-          />
-        </div>
-      )}
+        {result && (
+          <>
+            {result.setup.config.demoData && (
+              <Alert className="border-warn/35 bg-warn/10 text-warn">
+                <TriangleAlert />
+                <AlertDescription className="text-current">Demo data: the app made these prices up. The results say nothing about real markets.</AlertDescription>
+              </Alert>
+            )}
+            {result.notes.length > 0 && (
+              <Alert>
+                <Info />
+                <AlertDescription className="text-xs">{result.notes.join(' ')}</AlertDescription>
+              </Alert>
+            )}
+            <BacktestResults
+              report={result.report}
+              title={result.title}
+              subtitle={result.subtitle}
+              fileName={result.fileName}
+              intraday={result.setup.config.interval !== '1d'}
+              onOpenChecks={openChecks}
+            />
+          </>
+        )}
+      </div>
 
       <footer className="text-[11px] leading-relaxed text-muted-foreground">
         Signals are read when a candle closes and filled at the next candle&apos;s open, after fees and slippage. Past results do not guarantee future results, and

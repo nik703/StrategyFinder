@@ -16,7 +16,7 @@ The app has two pages:
 
 The **Find strategies** page works in four steps:
 
-1. **Top action bar & presets** – a sticky bar with the primary **1-Click Run** button (it scans with the
+1. **Top action bar & presets** – a bar with the primary **1-Click Run** button (it scans with the
    active preset; no panel needs opening), **Stop**, the **trial-budget meter** of the selected data window
    and **Reset Runs & Clear Cache**. Below it, one-click preset cards (*Crypto Multi-Asset Swing (4h)* –
    the default – *Trend Breakout (1d)*, *Stock Momentum (1d)*, *Intraday Scalp (15m)*) set the assets,
