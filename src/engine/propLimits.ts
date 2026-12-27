@@ -13,6 +13,8 @@ export interface PropRules {
    * ("end-of-day trailing"), or the highest value at the close of any candle.
    */
   maxFrom: 'start' | 'dayEnd' | 'peak';
+  /** Profit that passes the account, in percent of the account size (0 = no target). */
+  targetPct: number;
   /** Close every position at the last price before 00:00 UTC. */
   closeDaily: boolean;
   /** Keep the stops of all open positions together above the limits, and size new ones to fit. */

@@ -317,6 +317,7 @@ export function runPortfolio(assets: readonly AccountAsset[], strategy: Strategy
         if (frozenAt === null && spare(account, limits.maxFloor) < PROTECT_MIN * initialCapital) frozenAt = m.ind.data.t[i];
         return;
       }
+      frozenAt = null;
       // Loss per unit of money put in: the way to the stop and both fees.
       const lossShare = (hasStop ? stopDist / px : 1) + 2 * m.fee;
       notional = Math.min(notional, left / lossShare);

@@ -68,7 +68,7 @@ export interface AccountRun {
   trades: AccountTrade[];
   /** Per asset, over its own candles (NaN while flat or without a level); null unless asked for. */
   levels: { stop: Float64Array; target: Float64Array }[] | null;
-  /** When a protected account first had too little left above its max limit to open a trade (else null). */
+  /** Since when a protected account has had too little left above its max limit to open a trade (null = it can trade). */
   frozenAt: number | null;
 }
 

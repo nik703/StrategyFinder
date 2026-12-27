@@ -26,7 +26,7 @@ const FIRST_CRYPTO_DAY = Date.UTC(2017, 7, 17);
 const FIRST_STOCK_DAY = Date.UTC(1990, 0, 1);
 
 /** Common limits of a perpetuals prop firm account; every firm sets its own. */
-export const DEFAULT_PROP: PropRules = { dailyPct: 5, maxPct: 10, maxFrom: 'start', closeDaily: false, protect: false };
+export const DEFAULT_PROP: PropRules = { dailyPct: 5, maxPct: 10, maxFrom: 'start', targetPct: 10, closeDaily: false, protect: false };
 
 /** full: the whole share of a position · compound: risk % of the account · fixed: risk % of the starting capital. */
 export type SizingMode = 'full' | 'compound' | 'fixed';
@@ -136,6 +136,7 @@ export function resolveSetup(setup: BacktestSetup, now: number = Date.now()): Re
   const fail = (error: string): ResolvedSetup => ({ ok: false, error });
   const { interval, prop } = setup;
   if (prop && ![prop.dailyPct, prop.maxPct].every((pct) => pct > 0 && pct < 100)) return fail('The drawdown limits must be between 0 and 100%.');
+  if (prop && !(prop.targetPct >= 0 && prop.targetPct <= 1000)) return fail('The profit target must be between 0 and 1000%.');
   const symbols = [...new Set(setup.symbols.map((symbol) => symbol.trim().toUpperCase()).filter(Boolean))];
   if (symbols.length === 0) return fail('Enter a ticker, for example BTC-USD or NVDA.');
   const invalid = symbols.find((symbol) => !TICKER_PATTERN.test(symbol));

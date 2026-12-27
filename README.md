@@ -9,8 +9,8 @@ Live site: <https://strategy-finder-wheat.vercel.app>
 - **Backtest**: pick one ticker, or several that share one account, choose the dates and build your rules.
   You get the return next to Buy & Hold, a chart with every trade, the account curve, monthly returns, the
   trade list (with a CSV download), the next signal and a Pine Script for TradingView.
-- **Prop firm account** (a switch on the Backtest page): enter the account size and the daily and max drawdown
-  limits to see when an account would have been breached, and how that depends on the risk per trade.
+- **Prop firm account** (a switch on the Backtest page): enter the account size, the daily and max drawdown
+  limits and the profit target to see how often an account would have passed or been breached, and how that depends on the risk per trade.
 - **Optimise**: choose one to three numbers of your strategy and a range for each. The app shows every
   combination in a heatmap, then tunes on one period and trades the next one, again and again, so you see
   results on prices the tuning never saw.
@@ -113,8 +113,10 @@ walked in time order; a closed market keeps its last price. Buy & Hold splits th
   positions together end 0.5% of the account size above the nearest limit. Only a price gap or large slippage can go
   past that. An account with too little room left stops trading. The Pine export does not do this.
 - Breach rates come from up to 250 separate accounts, opened on days spread evenly over the test.
-- Every crypto position pays funding, as on a perpetual. Leverage, profit targets and minimum trading days are
-  not modelled.
+- An account passes when a candle closes with the profit target reached, open trades included, before any limit was
+  hit. A protected account with too little room left to trade is counted separately as out of room. Costs of closing those trades are not taken off. A target of 0% switches this off.
+- Every crypto position pays funding, as on a perpetual. Leverage, minimum trading days and challenges with
+  more than one phase are not modelled.
 - The other results show the strategy as if it had kept trading after a breach.
 - The starter strategy (4-hour MACD with a 300-candle average, both ways) was chosen from 804 combinations on ten
   coins before 2024. At 1% risk it rarely broke fixed 5% / 10% limits, but its later profits were small. It holds trades

@@ -6,7 +6,7 @@ import { generateSyntheticCandles } from '../src/data/synthetic';
 import { runAccount, type AccountAsset } from '../src/engine/account';
 import { EXIT_REASON } from '../src/engine/backtester';
 import { IndicatorCache } from '../src/engine/indicators';
-import { compareRisks, firstBreach, survival, type AccountCurve } from '../src/engine/propFirm';
+import { compareRisks, accountEnd, survival, type AccountCurve } from '../src/engine/propFirm';
 import type { PropRules } from '../src/engine/propLimits';
 import { checkStrategy, propFirmStrategy } from '../src/engine/ruleCatalog';
 import { strategyToPine } from '../src/engine/strategyPine';
@@ -15,7 +15,7 @@ import type { Strategy } from '../src/types/strategy';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
-const RULES: PropRules = { dailyPct: 5, maxPct: 10, maxFrom: 'start', closeDaily: false, protect: false };
+const RULES: PropRules = { dailyPct: 5, maxPct: 10, maxFrom: 'start', targetPct: 0, closeDaily: false, protect: false };
 /** Six-hour candles from midnight, as [close, low] values of a 100 account. */
 const curve = (points: [close: number, low: number][], step = 6 * HOUR): AccountCurve => ({
   time: Float64Array.from(points, (_, i) => i * step),
@@ -23,30 +23,45 @@ const curve = (points: [close: number, low: number][], step = 6 * HOUR): Account
   equityLow: Float64Array.from(points, ([, low]) => low),
 });
 
-describe('firstBreach', () => {
+describe('accountEnd', () => {
   it('counts hitting the daily limit exactly, inside a candle, as a breach', () => {
-    expect(firstBreach(curve([[100, 95.01]]), 100, RULES)).toBeNull();
-    expect(firstBreach(curve([[100, 95]]), 100, RULES)).toMatchObject({ index: 0, limit: 'daily', value: 95, floor: 95 });
+    expect(accountEnd(curve([[100, 95.01]]), 100, RULES)).toBeNull();
+    expect(accountEnd(curve([[100, 95]]), 100, RULES)).toMatchObject({ index: 0, by: 'daily', value: 95, level: 95 });
   });
 
   it('restarts the daily limit at 00:00 UTC from the value at that moment', () => {
     const days: [number, number][] = [[100, 100], [98, 98], [97, 97], [96, 96], [95, 95], [93, 93], [92.2, 92.2]];
-    expect(firstBreach(curve(days), 100, RULES)).toBeNull();
-    expect(firstBreach(curve(days, 3 * HOUR), 100, RULES)).toMatchObject({ index: 4, limit: 'daily' });
+    expect(accountEnd(curve(days), 100, RULES)).toBeNull();
+    expect(accountEnd(curve(days, 3 * HOUR), 100, RULES)).toMatchObject({ index: 4, by: 'daily' });
     // Profit made earlier the same day does not raise the daily floor, profit from the day before does.
-    expect(firstBreach(curve([[104, 100], [104, 104], [104, 104], [96, 96]]), 100, RULES)).toBeNull();
-    expect(firstBreach(curve([[104, 100], [104, 104], [104, 104], [104, 104], [98.5, 98.5]]), 100, RULES)).toMatchObject({ index: 4, limit: 'daily' });
+    expect(accountEnd(curve([[104, 100], [104, 104], [104, 104], [96, 96]]), 100, RULES)).toBeNull();
+    expect(accountEnd(curve([[104, 100], [104, 104], [104, 104], [104, 104], [98.5, 98.5]]), 100, RULES)).toMatchObject({ index: 4, by: 'daily' });
   });
 
   it('trails the max limit only from values at 00:00 UTC when it is end-of-day trailing', () => {
     // 112 is reached during day one, but the day ends at 106: the floor becomes 96, not 102.
     const points: [number, number][] = [[104, 100], [112, 104], [109, 109], [106, 106], [103, 103], [101.5, 101.5], [101.2, 101.2], [101.1, 101.1], [98, 98], [96.5, 96.5], [96.4, 96]];
     const eod: PropRules = { ...RULES, dailyPct: 50, maxFrom: 'dayEnd' };
-    expect(firstBreach(curve(points), 100, eod)).toMatchObject({ index: 10, limit: 'max', floor: 96 });
-    expect(firstBreach(curve(points), 100, { ...eod, maxFrom: 'peak' })).toMatchObject({ index: 5, floor: 102 });
-    expect(firstBreach(curve(points), 100, { ...eod, maxFrom: 'start' })).toBeNull();
+    expect(accountEnd(curve(points), 100, eod)).toMatchObject({ index: 10, by: 'max', level: 96 });
+    expect(accountEnd(curve(points), 100, { ...eod, maxFrom: 'peak' })).toMatchObject({ index: 5, level: 102 });
+    expect(accountEnd(curve(points), 100, { ...eod, maxFrom: 'start' })).toBeNull();
     // A lower day end never moves the floor down again.
-    expect(firstBreach(curve([[106, 100], [101, 101], [96, 96]], DAY), 100, eod)).toMatchObject({ index: 2, floor: 96 });
+    expect(accountEnd(curve([[106, 100], [101, 101], [96, 96]], DAY), 100, eod)).toMatchObject({ index: 2, level: 96 });
+  });
+});
+
+describe('the profit target', () => {
+  const rules: PropRules = { ...RULES, targetPct: 8 };
+
+  it('passes when a candle closes exactly on the target, open trades included', () => {
+    expect(accountEnd(curve([[104, 100], [107.99, 104]]), 100, rules)).toBeNull();
+    expect(accountEnd(curve([[104, 100], [108, 104], [90, 80]]), 100, rules)).toMatchObject({ index: 1, by: 'target', value: 108, level: 108 });
+    expect(accountEnd(curve([[104, 100], [108, 104]]), 100, RULES)).toBeNull();
+  });
+
+  it('counts a limit reached before the target, or inside the same candle, as a breach', () => {
+    expect(accountEnd(curve([[96, 94], [109, 96]]), 100, rules)).toMatchObject({ index: 0, by: 'daily' });
+    expect(accountEnd(curve([[109, 95]]), 100, rules)).toMatchObject({ index: 0, by: 'daily' });
   });
 });
 
@@ -97,9 +112,9 @@ describe('a prop firm setup', () => {
       const assets = ['BTC-USD', 'ETH-USD', 'SOL-USD'].map((symbol) => market(symbol, 4));
       const rules: PropRules = { ...RULES, dailyPct: 3, maxPct: 6, maxFrom };
       const several = { ...options, maxPositions: 3 };
-      expect(firstBreach(runAccount(assets, strategy, several), setup.capital, rules)).not.toBeNull();
+      expect(accountEnd(runAccount(assets, strategy, several), setup.capital, rules)).not.toBeNull();
       const run = runAccount(assets, strategy, { ...several, prop: { ...rules, protect: true } });
-      expect(firstBreach(run, setup.capital, rules)).toBeNull();
+      expect(accountEnd(run, setup.capital, rules)).toBeNull();
       expect(run.trades.some((trade) => trade.reason === EXIT_REASON.protect)).toBe(true);
     });
   }
@@ -109,7 +124,7 @@ describe('a prop firm setup', () => {
     const rules: PropRules = { ...RULES, protect: true };
     const run = runAccount([btc], open, { ...options, prop: rules });
     expect(run.trades.length).toBeGreaterThan(0);
-    expect(firstBreach(run, setup.capital, rules)).toBeNull();
+    expect(accountEnd(run, setup.capital, rules)).toBeNull();
   });
 
   it('opens separate accounts to count breaches', () => {
@@ -122,12 +137,39 @@ describe('a prop firm setup', () => {
     for (let k = 0; k < rate.starts; k++) {
       const start = window.start - (window.start % DAY) + k * DAY;
       const run = runAccount([btc], strategy, { ...options, start: Math.max(start, window.start), end: start + 90 * DAY });
-      if (firstBreach(run, setup.capital, RULES)) breached++;
+      if (accountEnd(run, setup.capital, RULES)) breached++;
       else returns.push((run.equity[run.equity.length - 1] / setup.capital - 1) * 100);
     }
     returns.sort((a, b) => a - b);
     expect(rate.breachedPct).toBeCloseTo((breached / rate.starts) * 100, 9);
     expect(rate.medianReturn).toBeCloseTo(returns[Math.floor(returns.length / 2)], 6);
+  });
+
+  it('counts passed accounts like separate runs do', () => {
+    const rules: PropRules = { ...RULES, targetPct: 3 };
+    const risky = market('BTC-USD', 3);
+    const window = { ...options, start: now - 100 * DAY };
+    const [rate] = survival([risky], strategy, window, rules, [90]);
+    const ends = Array.from({ length: rate.starts }, (_, k) => {
+      const start = window.start - (window.start % DAY) + k * DAY;
+      return accountEnd(runAccount([risky], strategy, { ...options, start: Math.max(start, window.start), end: start + 90 * DAY }), setup.capital, rules);
+    });
+    const count = (by: string): number => (ends.filter((end) => end?.by === by).length / rate.starts) * 100;
+    expect(rate.passedPct).toBeCloseTo(count('target'), 9);
+    expect(rate.breachedPct).toBeCloseTo(count('daily') + count('max'), 9);
+    expect(rate.passedPct).toBeGreaterThan(0);
+    expect(rate.passDays).toBeGreaterThan(0);
+    // Without a target nothing passes.
+    expect(survival([risky], strategy, window, RULES, [90])[0]).toMatchObject({ passedPct: 0, passDays: null });
+  });
+
+  it('counts protected accounts that can no longer trade as out of room, not as still trading', () => {
+    const rules: PropRules = { ...RULES, dailyPct: 3, maxPct: 4, targetPct: 20, protect: true };
+    const [rate] = survival([market('BTC-USD', 4)], strategy, { ...options, prop: rules }, rules, [365]);
+    expect(rate.breachedPct).toBe(0);
+    expect(rate.stuckPct).toBeGreaterThan(0);
+    expect(rate.stuckPct + rate.passedPct).toBeLessThanOrEqual(100);
+    expect(survival([btc], strategy, options, RULES, [90])[0].stuckPct).toBe(0);
   });
 
   it('breaches more often with more risk', () => {

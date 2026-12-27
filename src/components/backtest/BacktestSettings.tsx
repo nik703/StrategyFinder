@@ -189,6 +189,7 @@ export default function BacktestSettings({ setup, onChange, disabled }: Backtest
               <NumberField label="Daily drawdown" suffix="%" value={prop.dailyPct} min={0.1} max={99} step={0.5} onChange={(dailyPct) => onChange({ prop: { ...prop, dailyPct } })} disabled={disabled} className="w-[130px]" />
               <NumberField label="Max drawdown" suffix="%" value={prop.maxPct} min={0.1} max={99} step={0.5} onChange={(maxPct) => onChange({ prop: { ...prop, maxPct } })} disabled={disabled} className="w-[130px]" />
               <SelectField label="Max drawdown type" value={prop.maxFrom} options={MAX_LOSS_OPTIONS} onChange={(maxFrom) => onChange({ prop: { ...prop, maxFrom } })} disabled={disabled} triggerClassName="min-w-[190px]" />
+              <NumberField label="Account target" suffix="%" value={prop.targetPct} min={0} max={1000} step={0.5} onChange={(targetPct) => onChange({ prop: { ...prop, targetPct } })} disabled={disabled} className="w-[130px]" />
               <Button variant="outline" className="h-9" disabled={disabled} onClick={() => onChange({ strategy: propFirmStrategy(), interval: '4h', sizingMode: 'compound', riskPct: 1 })}>
                 Use the starter strategy
               </Button>
@@ -209,7 +210,8 @@ export default function BacktestSettings({ setup, onChange, disabled }: Backtest
             </div>
             <p className="text-sm text-muted-foreground">
               Reaching a limit is a breach, open trades included. You may lose {fmtUsd((setup.capital * prop.maxPct) / 100)} in total, {MAX_LOSS_TEXT[prop.maxFrom]}. The daily limit restarts at 00:00 UTC from the account value at that moment.
-              {prop.protect && ' Stops are set at each candle so that all of them together end 0.5% of the account size above the nearest limit; only a price gap can go past that.'} The starter strategy replaces your rules and sets 4-hour candles and 1% risk per trade.
+              {prop.targetPct > 0 ? ` The account passes when a candle closes with ${fmtUsd((setup.capital * prop.targetPct) / 100)} profit, open trades included.` : ' Set an account target to see how often an account passes.'}
+              {prop.protect && ' Stops are set at each candle so that all of them together end 0.5% of the account size above the nearest limit; only a price gap can go past that. An account with too little room left stops trading.'} The starter strategy replaces your rules and sets 4-hour candles and 1% risk per trade.
             </p>
           </>
         )}
