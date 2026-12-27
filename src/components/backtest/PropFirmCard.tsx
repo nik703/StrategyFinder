@@ -4,16 +4,18 @@ import { CircleCheck, CircleX, Loader2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { firstBreach, survival, type PropRules, type RiskLevel, type SurvivalRate } from '@/engine/propFirm';
+import { firstBreach, type RiskLevel, type SurvivalRate } from '@/engine/propFirm';
+import type { PropRules } from '@/engine/propLimits';
 import type { CompletedRun } from '@/lib/backtestRun';
 import { fmtDate, fmtDateTime, fmtInt, fmtPct, fmtUsd, toneClass } from '@/lib/format';
-import { startRisks } from '@/lib/strategyJobs';
+import { startRisks, startSurvival } from '@/lib/strategyJobs';
 import { cn } from '@/lib/utils';
 
 const HORIZONS = [30, 90];
 const RISKS = [0.25, 0.5, 1, 1.5, 2, 3];
 /** Horizon of the risk table, in days. */
 const RISK_DAYS = 90;
+const MAX_BASE: Record<PropRules['maxFrom'], string> = { start: 'account size', dayEnd: 'highest value at any 00:00 UTC', peak: 'highest value so far' };
 
 function rateText({ days, starts, breachedPct, dailyPct, medianReturn }: SurvivalRate): string {
   if (starts === 0) return `The test is shorter than ${days} days, so there is nothing to count.`;
@@ -24,20 +26,25 @@ function rateText({ days, starts, breachedPct, dailyPct, medianReturn }: Surviva
 export default function PropFirmCard({ run, rules }: { run: CompletedRun; rules: PropRules }): JSX.Element {
   const { report, setup } = run;
   const { capital, strategy } = setup;
-  const compounding = setup.sizingMode !== 'fixed';
-  const breach = useMemo(() => firstBreach(report, capital, rules, 0, report.time.length, compounding), [report, capital, rules, compounding]);
-  const rates = useMemo(() => HORIZONS.map((days) => survival(report, capital, rules, days, compounding)), [report, capital, rules, compounding]);
+  const breach = useMemo(() => firstBreach(report, capital, rules), [report, capital, rules]);
+  const [rates, setRates] = useState<{ run: CompletedRun; results: SurvivalRate[] } | null>(null);
   const [levels, setLevels] = useState<{ run: CompletedRun; results: RiskLevel[] } | null>(null);
   const [failed, setFailed] = useState(false);
   // Risk per trade is the loss at the stop, so without one there is nothing to vary.
   const hasStop = strategy.stop !== null || strategy.trailing !== null;
 
   useEffect(() => {
-    if (!hasStop) return undefined;
     setFailed(false);
-    const job = startRisks(run.assets, strategy, { ...run.window, maxPositions: run.maxPositions }, { rules, risks: RISKS, days: RISK_DAYS });
+    const period = { ...run.window, maxPositions: run.maxPositions, prop: rules };
+    const count = startSurvival(run.assets, strategy, period, { rules, horizons: HORIZONS });
+    count.result.then((results) => setRates({ run, results })).catch(() => setFailed(true));
+    if (!hasStop) return count.cancel;
+    const job = startRisks(run.assets, strategy, period, { rules, risks: RISKS, days: RISK_DAYS });
     job.result.then((results) => setLevels({ run, results })).catch(() => setFailed(true));
-    return job.cancel;
+    return () => {
+      count.cancel();
+      job.cancel();
+    };
   }, [run, rules, strategy, hasStop]);
 
   const Icon = breach ? CircleX : CircleCheck;
@@ -50,19 +57,23 @@ export default function PropFirmCard({ run, rules }: { run: CompletedRun; rules:
           {breach ? `Breached on ${intraday ? fmtDateTime(breach.time) : fmtDate(breach.time)}` : 'Not breached in this test'}
         </CardTitle>
         <CardDescription>
-          {fmtUsd(capital)} account. Daily limit {rules.dailyPct}% of the value at 00:00 UTC, max limit {rules.maxPct}% of the {rules.trailing ? 'highest value' : 'starting balance'}. Open trades count.
+          {fmtUsd(capital)} account. Daily limit {rules.dailyPct}% of the value at 00:00 UTC, max limit {fmtUsd((capital * rules.maxPct) / 100)} below the {MAX_BASE[rules.maxFrom]}. Open trades count.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4 text-sm text-secondary-foreground">
         {breach && (
           <p>
-            The {breach.limit === 'daily' ? 'daily' : 'max'} limit was hit first: the worst price of that candle meant a loss of {fmtPct(breach.lossPct)}. The account would have ended there. Everything below shows the strategy as if it had kept trading.
+            The {breach.limit === 'daily' ? 'daily' : 'max'} limit was hit first: the account was worth {fmtUsd(breach.value)} at the worst price of that candle, and the limit stood at {fmtUsd(breach.floor)}. The account would have ended there. Everything below shows the strategy as if it had kept trading.
           </p>
         )}
+        {report.frozenAt !== null && (
+          <p className="text-warn">No new trades since {intraday ? fmtDateTime(report.frozenAt) : fmtDate(report.frozenAt)}: too little was left above the max limit. In practice this account is finished too, without a breach.</p>
+        )}
         <div>
-          <h3 className="font-medium text-foreground">If you had started on any day of the test</h3>
+          <h3 className="font-medium text-foreground">New accounts started on different days</h3>
           <ul className="mt-1 space-y-1">
-            {rates.map((rate) => (
+            {rates?.run !== run && !failed && <li className="text-muted-foreground">Calculating…</li>}
+            {rates?.run === run && rates.results.map((rate) => (
               <li key={rate.days}>
                 <span className="font-medium text-foreground">Within {rate.days} days:</span> {rateText(rate)}
               </li>

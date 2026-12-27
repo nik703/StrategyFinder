@@ -2,7 +2,7 @@
 
 import { TICKER_PATTERN } from '../data/candles';
 import { checkStrategy, defaultStrategy, longestLookback } from '../engine/ruleCatalog';
-import type { PropRules } from '../engine/propFirm';
+import type { PropRules } from '../engine/propLimits';
 import type { Strategy } from '../types/strategy';
 import {
   INTERVAL_MS,
@@ -26,7 +26,7 @@ const FIRST_CRYPTO_DAY = Date.UTC(2017, 7, 17);
 const FIRST_STOCK_DAY = Date.UTC(1990, 0, 1);
 
 /** Common limits of a perpetuals prop firm account; every firm sets its own. */
-export const DEFAULT_PROP: PropRules = { dailyPct: 5, maxPct: 10, trailing: false };
+export const DEFAULT_PROP: PropRules = { dailyPct: 5, maxPct: 10, maxFrom: 'start', closeDaily: false, protect: false };
 
 /** full: the whole share of a position · compound: risk % of the account · fixed: risk % of the starting capital. */
 export type SizingMode = 'full' | 'compound' | 'fixed';

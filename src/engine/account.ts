@@ -8,6 +8,7 @@ import type { BacktestSettings, PerformanceMetrics } from '../types/trading';
 import { BacktestWorkspace, barsPerYear, benchmarkEquity, runStrategy, segmentMetrics } from './backtester';
 import type { IndicatorCache } from './indicators';
 import { runPortfolio } from './portfolio';
+import type { PropRules } from './propLimits';
 
 /** One market the strategy trades. Capital and sizing are the same in every asset's settings; costs may differ. */
 export interface AccountAsset {
@@ -23,6 +24,8 @@ export interface AccountOptions {
   end: number;
   /** Most positions open at the same time across all assets (1 for a single asset). */
   maxPositions: number;
+  /** Prop firm account: its `closeDaily` and `protect` settings change how it trades. A breach does not end the run. */
+  prop?: PropRules | null;
   /** Also return the stop and target in force during every candle (for the price chart). */
   levels?: boolean;
 }
@@ -65,6 +68,8 @@ export interface AccountRun {
   trades: AccountTrade[];
   /** Per asset, over its own candles (NaN while flat or without a level); null unless asked for. */
   levels: { stop: Float64Array; target: Float64Array }[] | null;
+  /** When a protected account first had too little left above its max limit to open a trade (else null). */
+  frozenAt: number | null;
 }
 
 /** Candle range `[from, to)` of `t` that opens inside `[start, end)`. */
@@ -86,7 +91,7 @@ export function barRange(t: Float64Array, start: number, end: number): [from: nu
 const level = (value: number): number | null => (Number.isFinite(value) ? value : null);
 
 export function runAccount(assets: readonly AccountAsset[], strategy: Strategy, options: AccountOptions): AccountRun {
-  if (assets.length !== 1) return runPortfolio(assets, strategy, options);
+  if (assets.length !== 1 || options.prop?.closeDaily || options.prop?.protect) return runPortfolio(assets, strategy, options);
   const { ind, settings } = assets[0];
   const { t } = ind.data;
   const [from, to] = barRange(t, options.start, options.end);
@@ -133,6 +138,7 @@ export function runAccount(assets: readonly AccountAsset[], strategy: Strategy, 
     inMarket: ws.inMarket.slice(from, to),
     trades,
     levels,
+    frozenAt: null,
   };
 }
 

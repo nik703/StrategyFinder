@@ -13,6 +13,11 @@
  *      the open, but whether the stop is assumed to come first is only known from the whole candle;
  *   4. the mark to market at the close. A market without a candle keeps its last close.
  *
+ * For a prop firm account two more things can happen. `protect`: between 2 and 3 the stops of the open
+ * positions are pulled in until all of them together cannot lose more than what is left above the
+ * account's limits, and an entry is sized to fit in there as well. `closeDaily`: positions that survive
+ * the last candle of a UTC day are closed at its close.
+ *
  * A market whose data ends early holds its position (and its slot) at the last close until the end of the test.
  */
 
@@ -21,9 +26,14 @@ import type { BacktestSettings } from '../types/trading';
 import { barRange, type AccountAsset, type AccountOptions, type AccountRun, type AccountTrade } from './account';
 import { BacktestWorkspace, EXIT_REASON, fillSlippage, planStrategy } from './backtester';
 import type { IndicatorCache } from './indicators';
+import { dayOf, LimitTracker } from './propLimits';
 
 /** An entry is skipped when less than this part of its full share of the account is still free. */
 const MIN_ROOM = 0.01;
+/** Protected accounts stay this part of the account size above their limits, for slippage and gaps, */
+const PROTECT_BUFFER = 0.005;
+/** and open nothing with less than this part left to lose. */
+const PROTECT_MIN = 0.0025;
 
 /** One market: its signals and level inputs, where the walk is, and its position. */
 interface Market {
@@ -56,6 +66,8 @@ interface Market {
   /** Entry fee and funding paid so far (≤ 0). */
   carry: number;
   stop: number;
+  /** Tighter stop of a protected account for this candle (∓Infinity = none). */
+  guard: number;
   target: number;
   entryStop: number;
   entryTarget: number;
@@ -75,11 +87,16 @@ interface Market {
   blocked: number;
 }
 
-/** Signals and level inputs of one asset, computed on the candles before the end of the test only. */
-function prepare({ ind, settings }: AccountAsset, index: number, strategy: Strategy, { start, end }: AccountOptions): Market {
-  const [from, to] = barRange(ind.data.t, start, end);
+/** Signals of one asset with conflicts resolved. A signal only depends on candles up to its own. */
+export type MarketSignals = Pick<Market, 'goLong' | 'goShort' | 'exitLong' | 'exitShort'>;
+
+/** Signals of every asset before `end`. Runs that end no later can share them. */
+export const prepareSignals = (assets: readonly AccountAsset[], strategy: Strategy, end: number): MarketSignals[] => assets.map(({ ind }) => signalsOf(ind, strategy, end));
+
+function signalsOf(ind: IndicatorCache, strategy: Strategy, end: number): MarketSignals {
+  const [, to] = barRange(ind.data.t, -Infinity, end);
   const ws = new BacktestWorkspace(to);
-  const { spec } = planStrategy(ind, strategy, ws, to);
+  planStrategy(ind, strategy, ws, to);
   const { goLong, goShort, exitLong, exitShort } = ws;
   // An entry needs the opposite entry and its own side's exit to be silent (as in `simulate`).
   for (let i = 0; i < to; i++) {
@@ -89,6 +106,12 @@ function prepare({ ind, settings }: AccountAsset, index: number, strategy: Strat
     goLong[i] = long === 1 && short === 0 && exitLong[i] === 0 ? 1 : 0;
     goShort[i] = short === 1 && long === 0 && exitShort[i] === 0 ? 1 : 0;
   }
+  return { goLong, goShort, exitLong, exitShort };
+}
+
+/** One asset at the start of the test, with its signals and level inputs. */
+function prepare({ ind, settings }: AccountAsset, index: number, spec: Strategy, { start, end }: AccountOptions, signals: MarketSignals): Market {
+  const [from, to] = barRange(ind.data.t, start, end);
   const trailAtr = spec.trailing ? ind.atr(spec.trailing.period) : null;
   return {
     index,
@@ -97,10 +120,7 @@ function prepare({ ind, settings }: AccountAsset, index: number, strategy: Strat
     fee: settings.feePct / 100,
     funding: settings.fundingPctPerBar / 100,
     borrow: (settings.borrowPctPerBar ?? 0) / 100,
-    goLong,
-    goShort,
-    exitLong,
-    exitShort,
+    ...signals,
     // Without a stop of its own, a trailing stop starts at its own distance.
     stopAtr: spec.stop === null ? trailAtr : spec.stop.kind === 'atr' ? ind.atr(spec.stop.period) : null,
     targetAtr: spec.target?.kind === 'atr' ? ind.atr(spec.target.period) : null,
@@ -115,6 +135,7 @@ function prepare({ ind, settings }: AccountAsset, index: number, strategy: Strat
     accountBefore: 0,
     carry: 0,
     stop: 0,
+    guard: 0,
     target: 0,
     entryStop: 0,
     entryTarget: 0,
@@ -132,6 +153,14 @@ function prepare({ ind, settings }: AccountAsset, index: number, strategy: Strat
 /** Result of the open position at `price`, before exit costs. */
 const openPnl = (m: Market, price: number): number => m.carry + m.pos * m.qty * (price - m.entryPrice);
 
+/** Whether candle `i` is its market's last one of a UTC day. */
+function endsDay({ ind }: Market, i: number): boolean {
+  const { t } = ind.data;
+  // Trading hours are known in advance, so the time (not the price) of the next candle may be used.
+  const next = i + 1 < t.length ? t[i + 1] : 2 * t[i] - t[i - 1];
+  return dayOf(next) !== dayOf(t[i]);
+}
+
 const level = (value: number): number | null => (Number.isFinite(value) ? value : null);
 
 /** Losses cannot take the account below zero: give `excess` back to `trades` in proportion to their losses. */
@@ -143,9 +172,9 @@ function forgive(trades: AccountTrade[], excess: number): void {
   }
 }
 
-export function runPortfolio(assets: readonly AccountAsset[], strategy: Strategy, options: AccountOptions): AccountRun {
+export function runPortfolio(assets: readonly AccountAsset[], strategy: Strategy, options: AccountOptions, signals: readonly MarketSignals[] = prepareSignals(assets, strategy, options.end)): AccountRun {
   if (assets.length === 0) throw new Error('Pick at least one market to test.');
-  const markets = assets.map((asset, index) => prepare(asset, index, strategy, options));
+  const markets = assets.map((asset, index) => prepare(asset, index, strategy, options, signals[index]));
   const { initialCapital, sizing } = assets[0].settings;
   const slots = Math.max(1, Math.floor(options.maxPositions));
   const riskFrac = sizing.riskPct / 100;
@@ -167,6 +196,10 @@ export function runPortfolio(assets: readonly AccountAsset[], strategy: Strategy
     ? assets.map(({ ind }) => ({ stop: new Float64Array(ind.n).fill(NaN), target: new Float64Array(ind.n).fill(NaN) }))
     : null;
   const trades: AccountTrade[] = [];
+
+  const prop = options.prop ?? null;
+  const limits = prop?.protect ? new LimitTracker(prop, initialCapital) : null;
+  let frozenAt: number | null = null;
 
   /** Account value without the results of the open positions. */
   let settled = initialCapital;
@@ -201,6 +234,28 @@ export function runPortfolio(assets: readonly AccountAsset[], strategy: Strategy
     m.pos = 0;
     positions--;
     return pnl;
+  };
+
+  /** What closing `m` at its stop would cost from its latest price, exit fee included. Without a stop: all of it. */
+  const lossAtStop = (m: Market): number => {
+    const price = hasStop ? m.stop : m.mark * (1 - m.pos);
+    return Math.max(0, m.pos * m.qty * (m.mark - price)) + m.qty * price * m.fee;
+  };
+
+  /** What a protected account can still lose if nothing else goes wrong. */
+  const spare = (account: number, floor: number): number => account - floor - PROTECT_BUFFER * initialCapital;
+
+  /** Pull the stops in so that all of them together stay above the limits of a protected account. */
+  const guardStops = (tracker: LimitTracker): void => {
+    const held = markets.filter((m) => m.pos !== 0);
+    const atRisk = held.reduce((sum, m) => sum + lossAtStop(m), 0);
+    const allowed = Math.max(0, spare(accountValue(), Math.max(tracker.dailyFloor, tracker.maxFloor)));
+    const factor = atRisk > allowed ? allowed / atRisk : 1;
+    for (const m of held) {
+      const distance = m.mark - (hasStop ? m.stop : m.mark * (1 - m.pos));
+      m.guard = factor < 1 ? m.mark - distance * factor : -m.pos * Infinity;
+      if (levels && m.open && factor < 1) levels[m.index].stop[m.bar] = m.guard;
+    }
   };
 
   /** Price of a fill that closes the position during candle `bar`. */
@@ -256,6 +311,16 @@ export function runPortfolio(assets: readonly AccountAsset[], strategy: Strategy
       const riskCapital = sizing.compounding ? account : initialCapital;
       notional = Math.min(notional, (riskCapital * riskFrac * px) / stopDist);
     }
+    if (limits) {
+      const left = spare(account, Math.max(limits.dailyFloor, limits.maxFloor)) - markets.reduce((sum, other) => sum + (other.pos !== 0 ? lossAtStop(other) : 0), 0);
+      if (left < PROTECT_MIN * initialCapital) {
+        if (frozenAt === null && spare(account, limits.maxFloor) < PROTECT_MIN * initialCapital) frozenAt = m.ind.data.t[i];
+        return;
+      }
+      // Loss per unit of money put in: the way to the stop and both fees.
+      const lossShare = (hasStop ? stopDist / px : 1) + 2 * m.fee;
+      notional = Math.min(notional, left / lossShare);
+    }
     m.pos = dir;
     m.qty = notional / (px * (1 + m.fee));
     m.entryPrice = px;
@@ -264,6 +329,7 @@ export function runPortfolio(assets: readonly AccountAsset[], strategy: Strategy
     m.carry = -m.qty * px * m.fee;
     m.stop = hasStop ? px - dir * stopDist : -dir * Infinity;
     m.target = m.targetAtr ? px + dir * targetMult * m.targetAtr[p] : targetPct > 0 ? px * (1 + dir * targetPct) : dir * Infinity;
+    m.guard = -dir * Infinity;
     m.entryStop = m.stop;
     m.entryTarget = m.target;
     m.risk = stopDist;
@@ -285,11 +351,13 @@ export function runPortfolio(assets: readonly AccountAsset[], strategy: Strategy
     // The candle's extremes for and against the position.
     const best = long ? H[i] : L[i];
     const adverse = long ? L[i] : H[i];
-    const hitStop = long ? adverse <= m.stop : adverse >= m.stop;
+    const guarded = long ? m.guard > m.stop : m.guard < m.stop;
+    const stop = guarded ? m.guard : m.stop;
+    const hitStop = long ? adverse <= stop : adverse >= stop;
     const hitTarget = long ? best >= m.target : best <= m.target;
     if (hitStop) {
-      const px = long ? Math.min(o, m.stop) : Math.max(o, m.stop);
-      m.low = Math.min(m.low, m.booked + close(m, i, exitFill(m, i, px), EXIT_REASON.stop, hitTarget));
+      const px = long ? Math.min(o, stop) : Math.max(o, stop);
+      m.low = Math.min(m.low, m.booked + close(m, i, exitFill(m, i, px), guarded ? EXIT_REASON.protect : EXIT_REASON.stop, hitTarget));
       return;
     }
     // A target may still have been reached after the worst price of the candle.
@@ -299,6 +367,11 @@ export function runPortfolio(assets: readonly AccountAsset[], strategy: Strategy
     if (hitTarget) {
       const px = long ? Math.max(o, m.target) : Math.min(o, m.target);
       m.low = Math.min(m.low, m.booked + close(m, i, exitFill(m, i, px), EXIT_REASON.target));
+      return;
+    }
+    if (prop?.closeDaily && endsDay(m, i)) {
+      // A market order at the close: this candle's own ATR is known.
+      m.low = Math.min(m.low, m.booked + close(m, i, exitFill(m, i + 1, C[i]), EXIT_REASON.dayEnd));
       return;
     }
     if (breakevenR !== null && !m.locked && m.risk > 0) {
@@ -325,6 +398,7 @@ export function runPortfolio(assets: readonly AccountAsset[], strategy: Strategy
     for (const m of markets) if (m.bar < m.to && m.ind.data.t[m.bar] < now) now = m.ind.data.t[m.bar];
     if (now === Infinity) break;
 
+    limits?.open(now);
     const settledBefore = settled;
     const closedBefore = trades.length;
     for (const m of markets) {
@@ -345,6 +419,8 @@ export function runPortfolio(assets: readonly AccountAsset[], strategy: Strategy
       if (dir !== 0 && dir !== m.blocked) enter(m, dir);
     }
 
+    if (limits && positions > 0) guardStops(limits);
+
     let low = settledBefore;
     for (const m of markets) {
       if (m.open) {
@@ -363,6 +439,7 @@ export function runPortfolio(assets: readonly AccountAsset[], strategy: Strategy
       settled = 0;
       value = 0;
     }
+    limits?.close(value);
     time[n] = now;
     equity[n] = value;
     equityLow[n] = Math.min(Math.max(0, low), value);
@@ -391,5 +468,6 @@ export function runPortfolio(assets: readonly AccountAsset[], strategy: Strategy
     inMarket: inMarket.slice(0, n),
     trades,
     levels,
+    frozenAt,
   };
 }

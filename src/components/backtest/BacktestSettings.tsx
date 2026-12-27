@@ -10,8 +10,10 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { TICKER_PATTERN } from '@/data/candles';
+import type { PropRules } from '@/engine/propLimits';
 import { propFirmStrategy } from '@/engine/ruleCatalog';
 import { DEFAULT_PROP, MAX_SYMBOLS, presetStart, toDay, type BacktestSetup, type SizingMode } from '@/lib/backtestSetup';
+import { fmtUsd } from '@/lib/format';
 import { isCrypto, PRESET_TICKERS } from '@/lib/markets';
 import { cn } from '@/lib/utils';
 import { INTERVALS, MIN_BORROW_PCT_YEAR, MIN_FUNDING_PCT_8H, MIN_SLIPPAGE_ATR_MULT, type Interval } from '@/types/trading';
@@ -23,10 +25,16 @@ const SIZING_OPTIONS: ChoiceOption<SizingMode>[] = [
   { value: 'compound', label: 'Risk % of the account' },
   { value: 'fixed', label: 'Risk % of the start' },
 ];
-const MAX_LOSS_OPTIONS: ChoiceOption<'start' | 'peak'>[] = [
-  { value: 'start', label: 'Starting balance' },
-  { value: 'peak', label: 'Highest value so far' },
+const MAX_LOSS_OPTIONS: ChoiceOption<PropRules['maxFrom']>[] = [
+  { value: 'start', label: 'Fixed, from the start' },
+  { value: 'dayEnd', label: 'End-of-day trailing' },
+  { value: 'peak', label: 'Live trailing' },
 ];
+const MAX_LOSS_TEXT: Record<PropRules['maxFrom'], string> = {
+  start: 'counted from the account size',
+  dayEnd: 'counted from the highest account value at any 00:00 UTC',
+  peak: 'counted from the highest account value so far',
+};
 const PERIODS: { label: string; years: number | null }[] = [
   { label: '1 year', years: 1 },
   { label: '3 years', years: 3 },
@@ -47,6 +55,8 @@ export default function BacktestSettings({ setup, onChange, disabled }: Backtest
   const toId = useId();
   const demoId = useId();
   const propId = useId();
+  const closeId = useId();
+  const protectId = useId();
   const [costsOpen, setCostsOpen] = useState(false);
   const [several, setSeveral] = useState(setup.symbols.length > 1);
   const [draft, setDraft] = useState('');
@@ -178,13 +188,28 @@ export default function BacktestSettings({ setup, onChange, disabled }: Backtest
             <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
               <NumberField label="Daily drawdown" suffix="%" value={prop.dailyPct} min={0.1} max={99} step={0.5} onChange={(dailyPct) => onChange({ prop: { ...prop, dailyPct } })} disabled={disabled} className="w-[130px]" />
               <NumberField label="Max drawdown" suffix="%" value={prop.maxPct} min={0.1} max={99} step={0.5} onChange={(maxPct) => onChange({ prop: { ...prop, maxPct } })} disabled={disabled} className="w-[130px]" />
-              <SelectField label="Max counted from" value={prop.trailing ? 'peak' : 'start'} options={MAX_LOSS_OPTIONS} onChange={(value) => onChange({ prop: { ...prop, trailing: value === 'peak' } })} disabled={disabled} triggerClassName="min-w-[190px]" />
+              <SelectField label="Max drawdown type" value={prop.maxFrom} options={MAX_LOSS_OPTIONS} onChange={(maxFrom) => onChange({ prop: { ...prop, maxFrom } })} disabled={disabled} triggerClassName="min-w-[190px]" />
               <Button variant="outline" className="h-9" disabled={disabled} onClick={() => onChange({ strategy: propFirmStrategy(), interval: '4h', sizingMode: 'compound', riskPct: 1 })}>
                 Use the starter strategy
               </Button>
             </div>
+            <div className="flex flex-wrap gap-x-6 gap-y-3">
+              <div className="flex items-center gap-2">
+                <Switch id={closeId} checked={prop.closeDaily} disabled={disabled} onCheckedChange={(closeDaily) => onChange({ prop: { ...prop, closeDaily } })} />
+                <Label htmlFor={closeId} className="text-sm font-normal text-secondary-foreground">
+                  Close all trades before 00:00 UTC
+                </Label>
+              </div>
+              <div className="flex items-center gap-2">
+                <Switch id={protectId} checked={prop.protect} disabled={disabled} onCheckedChange={(protect) => onChange({ prop: { ...prop, protect } })} />
+                <Label htmlFor={protectId} className="text-sm font-normal text-secondary-foreground">
+                  Tighten stops to stay above the limits
+                </Label>
+              </div>
+            </div>
             <p className="text-sm text-muted-foreground">
-              Reaching either limit is a breach, open trades included. The daily limit restarts at 00:00 UTC from the account value at that moment. The starter strategy replaces your rules and sets 4-hour candles and 1% risk per trade.
+              Reaching a limit is a breach, open trades included. You may lose {fmtUsd((setup.capital * prop.maxPct) / 100)} in total, {MAX_LOSS_TEXT[prop.maxFrom]}. The daily limit restarts at 00:00 UTC from the account value at that moment.
+              {prop.protect && ' Stops are set at each candle so that all of them together end 0.5% of the account size above the nearest limit; only a price gap can go past that.'} The starter strategy replaces your rules and sets 4-hour candles and 1% risk per trade.
             </p>
           </>
         )}

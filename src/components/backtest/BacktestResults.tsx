@@ -70,7 +70,7 @@ export default function BacktestResults({ run, title, subtitle, fileName, strate
   const chartTrades = useMemo(() => trades.filter((trade) => trade.asset === chartIndex), [trades, chartIndex]);
 
   useEffect(() => {
-    const job = startNearby(run.assets, run.setup.strategy, { ...run.window, maxPositions: run.maxPositions });
+    const job = startNearby(run.assets, run.setup.strategy, { ...run.window, maxPositions: run.maxPositions, prop: setup.prop });
     // Without this check the row stays open, which is what it then is.
     job.result.then((results) => setNearby({ run, results })).catch(() => undefined);
     return job.cancel;
@@ -80,7 +80,7 @@ export default function BacktestResults({ run, title, subtitle, fileName, strate
     setCharted(trade.asset);
     setFocus((current) => ({ trade, id: (current?.id ?? 0) + 1 }));
   };
-  const pine = (): string => strategyToPine(setup.strategy, { name: strategyName, symbol: run.assets[0].symbol, interval: setup.interval, settings: run.assets[0].settings });
+  const pine = (): string => strategyToPine(setup.strategy, { name: strategyName, symbol: run.assets[0].symbol, interval: setup.interval, settings: run.assets[0].settings, closeDaily: setup.prop?.closeDaily });
   const copyPine = async (): Promise<void> => {
     try {
       await navigator.clipboard.writeText(pine());
@@ -186,6 +186,7 @@ export default function BacktestResults({ run, title, subtitle, fileName, strate
             <CardTitle className="text-sm">Use it in TradingView</CardTitle>
             <CardDescription>
               Paste the script into TradingView&apos;s Pine Editor.{several ? ' It trades the one ticker on your chart, not the shared account.' : ''}
+              {setup.prop ? ` It does not know your drawdown limits${setup.prop.protect ? ', so it does not tighten the stops' : ''}.` : ''}
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-wrap gap-2">

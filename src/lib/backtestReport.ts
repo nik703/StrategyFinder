@@ -11,7 +11,7 @@ import { compileCondition, seriesKey, type SeriesNode } from '../engine/strategy
 import type { Strategy } from '../types/strategy';
 import type { OHLCV, PerformanceMetrics } from '../types/trading';
 
-export type ExitReason = 'Stop' | 'Trailing stop' | 'Breakeven stop' | 'Target' | 'Exit rule' | 'Reversed' | 'Time limit' | 'Still open at the end' | 'Account wiped out';
+export type ExitReason = 'Stop' | 'Trailing stop' | 'Breakeven stop' | 'Target' | 'Exit rule' | 'Reversed' | 'Time limit' | 'Still open at the end' | 'Account wiped out' | 'End of day' | 'Limit stop';
 
 export interface TradeRow {
   n: number;
@@ -82,6 +82,8 @@ export interface BacktestReport {
   /** Fall from the highest close so far to each candle's worst mark, in percent (≤ 0). */
   drawdown: Float64Array;
   monthly: MonthlyRow[];
+  /** When a protected prop firm account stopped opening trades (else null). */
+  frozenAt: number | null;
   averageTradePct: number;
   averageBars: number;
   bestTradePct: number;
@@ -96,6 +98,8 @@ const REASON: Record<number, ExitReason> = {
   [EXIT_REASON.time]: 'Time limit',
   [EXIT_REASON.end]: 'Still open at the end',
   [EXIT_REASON.wipedOut]: 'Account wiped out',
+  [EXIT_REASON.dayEnd]: 'End of day',
+  [EXIT_REASON.protect]: 'Limit stop',
 };
 
 /** Calendar-month returns (UTC, by candle open time) from an equity curve that starts at `capital`. */
@@ -236,6 +240,7 @@ export function buildReport(assets: readonly AccountAsset[], strategy: Strategy,
     equityLow: run.equityLow,
     benchmarkEquity: benchmark.equity,
     drawdown,
+    frozenAt: run.frozenAt,
     monthly: monthlyReturns(run.time, run.equity, capital),
     averageTradePct: mean(returns),
     averageBars: mean(trades.map((trade) => trade.bars)),

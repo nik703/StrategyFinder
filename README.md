@@ -104,13 +104,21 @@ walked in time order; a closed market keeps its last price. Buy & Hold splits th
 ### Prop firm accounts
 
 - An account is breached when its value reaches a limit, open trades included, at the worst price inside a candle.
-- The daily limit is a share of the account value at the last 00:00 UTC. The max limit is a share of the starting
-  balance or, if chosen, of the highest value so far. Firms differ: some measure the daily limit from the balance.
+- The daily limit is a share of the account value at the last 00:00 UTC. The max limit is a fixed
+  amount (a share of the account size) below the account size, below the highest value at any 00:00 UTC (end-of-day
+  trailing), or below the highest value so far (live trailing). Firms differ: some stop trailing at the starting
+  balance, or measure from the balance without open trades. That is not modelled.
+- **Close all trades before 00:00 UTC** exits at the close of the last candle of each UTC day. The Pine export does too.
+- **Tighten stops to stay above the limits** pulls the stops in at every candle, and sizes new trades, so that all
+  positions together end 0.5% of the account size above the nearest limit. Only a price gap or large slippage can go
+  past that. An account with too little room left stops trading. The Pine export does not do this.
+- Breach rates come from up to 250 separate accounts, opened on days spread evenly over the test.
 - Every crypto position pays funding, as on a perpetual. Leverage, profit targets and minimum trading days are
   not modelled.
 - The other results show the strategy as if it had kept trading after a breach.
 - The starter strategy (4-hour MACD with a 300-candle average, both ways) was chosen from 804 combinations on ten
-  coins before 2024. It rarely broke 5% / 10% limits at 1% risk, but its later profits were small.
+  coins before 2024. At 1% risk it rarely broke fixed 5% / 10% limits, but its later profits were small. It holds trades
+  for days: closing them daily turned its profit into a loss.
 
 ### Optimiser and walk-forward test
 
@@ -156,7 +164,8 @@ src/engine/backtester.ts          Signals, one-market simulation, metrics, Buy &
 src/engine/portfolio.ts           Several markets on one account
 src/engine/account.ts             The entry point for both: runAccount
 src/engine/optimiser.ts           Grid, walk-forward test, sensitivity to small changes
-src/engine/propFirm.ts            Prop firm loss limits: breaches, survival, risk per trade
+src/engine/propLimits.ts          Prop firm rules and where the loss limits stand
+src/engine/propFirm.ts            Prop firm breaches, survival and risk per trade
 src/engine/nextSignal.ts          What the strategy says about the next candle
 src/engine/strategyAst.ts         The one compiled form of a condition
 src/engine/strategyPine.ts, pine.ts  Pine Script export

@@ -106,7 +106,7 @@ export default function OptimisePage({ setup, result, onResult, onUse }: Optimis
     try {
       const base = await runSetup(setup);
       if (!live) return;
-      const period = { ...base.window, maxPositions: base.maxPositions };
+      const period = { ...base.window, maxPositions: base.maxPositions, prop: setup.prop };
       const job = startOptimise(base.assets, setup.strategy, period, { ranges, goal, steps: Number(steps) }, (done) => live && setProgress(done));
       cancelJob = job.cancel;
       const found = await job.result;

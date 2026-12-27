@@ -19,6 +19,8 @@ export interface StrategyPineOptions {
   symbol: string;
   interval: Interval;
   settings: BacktestSettings;
+  /** Close every position before 00:00 UTC. */
+  closeDaily?: boolean;
 }
 
 const MAX_NAME = 80;
@@ -205,6 +207,7 @@ export function strategyToPine(strategy: Strategy, options: StrategyPineOptions)
       ? ['//   - On the entry candle only, percentage distances are also measured from the signal close.']
       : []),
     ...(stop && target ? ['//   - If one candle touches both stop and target, StrategyFinder counts the stop. TradingView guesses the order.'] : []),
+    ...(options.closeDaily ? ['//   - After an end-of-day close, a signal in the same direction on that candle is not traded again.'] : []),
     ...(strategy.short && !stop ? ['//   - StrategyFinder ends the test if a loss uses up the whole account. This script keeps the position open.'] : []),
     '//   - TradingView rounds prices and quantities to the symbol\'s steps, and leaves the last trade open.',
     '//  Educational tool, not financial advice. Past performance does not guarantee future results.',
@@ -285,7 +288,21 @@ export function strategyToPine(strategy: Strategy, options: StrategyPineOptions)
   push('');
 
   /* ---- Exit management --------------------------------------------------- */
-  if (!stop && !target) return `${lines.join('\n').trimEnd()}\n`;
+  const endOfDay = (): void => {
+    if (!options.closeDaily) return;
+    push(
+      section('End of day'),
+      '// Everything is closed on the last price before 00:00 UTC (or at the end of the trading session).',
+      'dayEnds = dayofmonth(time_close, "UTC") != dayofmonth(time, "UTC") or session.islastbar',
+      'if dayEnds and strategy.position_size != 0',
+      '    strategy.close_all(comment="End of day", immediately=true)',
+      '',
+    );
+  };
+  if (!stop && !target) {
+    endOfDay();
+    return `${lines.join('\n').trimEnd()}\n`;
+  }
   push(section('Exit management'), '// After every close the exit order is re-sent: measured from the fill, the stop never moves against the trade.');
   for (const { id, title, open, notOpen, gain, loss } of sides) {
     const tighter = id === 'long' ? 'math.max' : 'math.min';
@@ -317,6 +334,7 @@ export function strategyToPine(strategy: Strategy, options: StrategyPineOptions)
     push(`    strategy.exit("${title} exit", from_entry="${title}", ${levels})`, '');
   }
 
+  endOfDay();
   push(section('Plots'));
   for (const { id, title, open } of sides) {
     if (stop) push(`plot(strategy.position_size ${open} ? ${id}Stop : na, "${title} stop", color=color.red, style=plot.style_linebr)`);

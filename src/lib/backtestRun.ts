@@ -75,7 +75,7 @@ export async function runSetup(setup: BacktestSetup): Promise<CompletedRun> {
   const assets = loaded.map(({ ind }, i): AccountAsset => ({ symbol: symbols[i], ind, settings: settingsFor(setup, symbols[i]) }));
   const maxPositions = symbols.length === 1 ? 1 : Math.max(1, Math.min(setup.maxPositions, symbols.length));
   const window = { start, end };
-  const report = buildReport(assets, setup.strategy, { ...window, maxPositions });
+  const report = buildReport(assets, setup.strategy, { ...window, maxPositions, prop: setup.prop });
 
   const notes = new Set<string>();
   loaded.forEach(({ series }, i) => {

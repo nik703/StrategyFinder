@@ -197,7 +197,7 @@ function refineCondition(c: Condition, ind: IndicatorCache, out: Uint8Array, n: 
 /* -------------------------------------------------------------------------- */
 
 /** Why a trade was closed, as stored in `BacktestWorkspace.tradeExitReason`. */
-export const EXIT_REASON = { stop: 1, target: 2, signal: 3, reversal: 4, time: 5, end: 6, wipedOut: 7 } as const;
+export const EXIT_REASON = { stop: 1, target: 2, signal: 3, reversal: 4, time: 5, end: 6, wipedOut: 7, dayEnd: 8, protect: 9 } as const;
 
 /**
  * Reusable scratch buffers for one dataset. The optimiser runs tens of

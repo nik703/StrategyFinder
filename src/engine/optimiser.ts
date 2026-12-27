@@ -10,6 +10,7 @@ import type { Strategy } from '../types/strategy';
 import type { PerformanceMetrics } from '../types/trading';
 import { accountBenchmark, accountMetrics, barRange, runAccount, type AccountAsset } from './account';
 import { barsPerYear, segmentMetrics } from './backtester';
+import type { PropRules } from './propLimits';
 import { checkStrategy, strategyParameters, withParameter } from './ruleCatalog';
 
 export interface SettingRange {
@@ -27,6 +28,8 @@ export interface TestPeriod {
   start: number;
   end: number;
   maxPositions: number;
+  /** Prop firm account whose settings change how it trades. */
+  prop?: PropRules | null;
 }
 
 export interface GridCell {
@@ -167,7 +170,7 @@ export function walkForward(
   steps: number,
   onCell?: () => void,
 ): WalkForwardResult {
-  const { maxPositions } = period;
+  const { maxPositions, prop } = period;
   const capital = assets[0].settings.initialCapital;
   // The dates may start before the first candle exists; split what is really there.
   const first = Math.max(period.start, Math.min(...assets.map(({ ind }) => ind.data.t[0])));
@@ -187,12 +190,12 @@ export function walkForward(
     const testStart = first + (s + TUNE_PARTS) * part;
     const testEnd = s === steps - 1 ? period.end : testStart + part;
     if (candlesIn(assets, testStart, testEnd) < MIN_STEP_CANDLES) throw new Error('There are too few candles for this many test periods. Use longer dates, faster candles or fewer periods.');
-    const cells = runGrid(assets, strategy, ranges, { start: tuneStart, end: testStart, maxPositions }, onCell);
+    const cells = runGrid(assets, strategy, ranges, { start: tuneStart, end: testStart, maxPositions, prop }, onCell);
     const best = pickBest(cells, ranges, goal);
     // Every stretch starts with the money the previous one ended with.
     const funded = assets.map((asset) => ({ ...asset, settings: { ...asset.settings, initialCapital: account } }));
     const values = best >= 0 ? cells[best].values : null;
-    const window = { start: testStart, end: testEnd, maxPositions };
+    const window = { start: testStart, end: testEnd, maxPositions, prop };
     const run = runAccount(funded, values ? applyValues(strategy, ranges, values) : { ...strategy, long: strategy.long && { entry: [], exit: [] }, short: strategy.short && { entry: [], exit: [] } }, window);
     const bench = accountBenchmark(assets, run.time).equity;
     const after = run.equity[run.equity.length - 1];
