@@ -2,6 +2,7 @@
 
 import { TICKER_PATTERN } from '../data/candles';
 import { checkStrategy, defaultStrategy, longestLookback } from '../engine/ruleCatalog';
+import type { PropRules } from '../engine/propFirm';
 import type { Strategy } from '../types/strategy';
 import {
   INTERVAL_MS,
@@ -24,6 +25,9 @@ export const MAX_SYMBOLS = 10;
 const FIRST_CRYPTO_DAY = Date.UTC(2017, 7, 17);
 const FIRST_STOCK_DAY = Date.UTC(1990, 0, 1);
 
+/** Common limits of a perpetuals prop firm account; every firm sets its own. */
+export const DEFAULT_PROP: PropRules = { dailyPct: 5, maxPct: 10, trailing: false };
+
 /** full: the whole share of a position · compound: risk % of the account · fixed: risk % of the starting capital. */
 export type SizingMode = 'full' | 'compound' | 'fixed';
 
@@ -44,10 +48,12 @@ export interface BacktestSetup {
   slippagePct: number;
   /** Each fill slips at least this multiple of ATR(14). */
   slippageAtrMult: number;
-  /** Charged on crypto positions of strategies that also short (a perpetual). */
+  /** Charged on perpetuals: crypto positions of strategies that also short, and all of them under prop firm rules. */
   fundingPct8h: number;
   /** Charged on short stock positions. */
   borrowPctYear: number;
+  /** Loss limits of a prop firm account (null = an ordinary account). `capital` is its size. */
+  prop: PropRules | null;
   /** Use made-up prices instead of real ones. */
   demoData: boolean;
   strategy: Strategy;
@@ -85,6 +91,7 @@ export function defaultSetup(now: number = Date.now()): BacktestSetup {
     slippageAtrMult: 0.03,
     fundingPct8h: 0.01,
     borrowPctYear: 2,
+    prop: null,
     demoData: false,
     strategy: defaultStrategy(),
   };
@@ -94,7 +101,7 @@ export function defaultSetup(now: number = Date.now()): BacktestSetup {
 export function settingsFor(setup: BacktestSetup, symbol: string): BacktestSettings {
   const barMs = INTERVAL_MS[setup.interval];
   const shorts = setup.strategy.short !== null;
-  const perpetual = shorts && isCrypto(symbol);
+  const perpetual = (shorts || setup.prop !== null) && isCrypto(symbol);
   return {
     initialCapital: setup.capital,
     feePct: setup.feePct,
@@ -127,7 +134,8 @@ export type ResolvedSetup = ({ ok: true; symbols: string[] } & TestWindow) | { o
 /** The markets and dates to test, or what is wrong with the setup. */
 export function resolveSetup(setup: BacktestSetup, now: number = Date.now()): ResolvedSetup {
   const fail = (error: string): ResolvedSetup => ({ ok: false, error });
-  const { interval } = setup;
+  const { interval, prop } = setup;
+  if (prop && ![prop.dailyPct, prop.maxPct].every((pct) => pct > 0 && pct < 100)) return fail('The drawdown limits must be between 0 and 100%.');
   const symbols = [...new Set(setup.symbols.map((symbol) => symbol.trim().toUpperCase()).filter(Boolean))];
   if (symbols.length === 0) return fail('Enter a ticker, for example BTC-USD or NVDA.');
   const invalid = symbols.find((symbol) => !TICKER_PATTERN.test(symbol));

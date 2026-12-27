@@ -281,3 +281,14 @@ export function defaultStrategy(): Strategy {
     timeStop: null,
   };
 }
+
+/**
+ * Starter for prop firm accounts, meant for 4-hour crypto candles and 1% risk per trade: MACD crosses
+ * in the direction of a long average, both ways, with a wide stop. Of eight kinds of rules it had the
+ * steadiest results over ten coins on prices before 2024; its later profits were small.
+ */
+export function propFirmStrategy(): Strategy {
+  const macd = (op: CmpOp): Condition => ({ ind: 'MACD', fast: 24, slow: 52, signal: 18, variant: 'signal', op });
+  const long: SideRules = { entry: [[macd('cross_above'), { ind: 'PRICE_MA', maType: 'SMA', period: 300, op: 'gt' }]], exit: [[macd('lt')]] };
+  return { long, short: mirrorSide(long), stop: { kind: 'atr', period: 14, mult: 4 }, target: null, trailing: null, breakevenR: null, timeStop: null };
+}

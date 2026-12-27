@@ -18,6 +18,7 @@ import { sampleCheck, sensitivityCheck, unseenCheck, verdict } from '@/lib/verdi
 import MonthlyReturns from './MonthlyReturns';
 import NextSignal from './NextSignal';
 import PerformanceChart from './PerformanceChart';
+import PropFirmCard from './PropFirmCard';
 import PriceChart, { type TradeFocus } from './PriceChart';
 import TradeList from './TradeList';
 
@@ -105,6 +106,8 @@ export default function BacktestResults({ run, title, subtitle, fileName, strate
         <Tile label="Win rate" value={none ? '–' : fmtPct(metrics.winRate)} detail={`${fmtInt(trades.length)} trade${trades.length === 1 ? '' : 's'}`} />
         <Tile label="Profit factor" value={none ? '–' : fmtNum(metrics.profitFactor)} detail="Above 1 makes money" />
       </div>
+
+      {setup.prop && <PropFirmCard run={run} rules={setup.prop} />}
 
       <TrustCard verdict={verdict(sampleCheck(trades.length), sensitivityCheck(metrics.roi, nearby?.run === run ? nearby.results : null), unseenCheck(walk))}>
         <Button variant="outline" onClick={onOptimise}>

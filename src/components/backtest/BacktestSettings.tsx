@@ -10,7 +10,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { TICKER_PATTERN } from '@/data/candles';
-import { MAX_SYMBOLS, presetStart, toDay, type BacktestSetup, type SizingMode } from '@/lib/backtestSetup';
+import { propFirmStrategy } from '@/engine/ruleCatalog';
+import { DEFAULT_PROP, MAX_SYMBOLS, presetStart, toDay, type BacktestSetup, type SizingMode } from '@/lib/backtestSetup';
 import { isCrypto, PRESET_TICKERS } from '@/lib/markets';
 import { cn } from '@/lib/utils';
 import { INTERVALS, MIN_BORROW_PCT_YEAR, MIN_FUNDING_PCT_8H, MIN_SLIPPAGE_ATR_MULT, type Interval } from '@/types/trading';
@@ -21,6 +22,10 @@ const SIZING_OPTIONS: ChoiceOption<SizingMode>[] = [
   { value: 'full', label: 'As much as fits' },
   { value: 'compound', label: 'Risk % of the account' },
   { value: 'fixed', label: 'Risk % of the start' },
+];
+const MAX_LOSS_OPTIONS: ChoiceOption<'start' | 'peak'>[] = [
+  { value: 'start', label: 'Starting balance' },
+  { value: 'peak', label: 'Highest value so far' },
 ];
 const PERIODS: { label: string; years: number | null }[] = [
   { label: '1 year', years: 1 },
@@ -41,10 +46,11 @@ export default function BacktestSettings({ setup, onChange, disabled }: Backtest
   const fromId = useId();
   const toId = useId();
   const demoId = useId();
+  const propId = useId();
   const [costsOpen, setCostsOpen] = useState(false);
   const [several, setSeveral] = useState(setup.symbols.length > 1);
   const [draft, setDraft] = useState('');
-  const { symbols } = setup;
+  const { symbols, prop } = setup;
   const shorts = setup.strategy.short !== null;
   const now = Date.now();
   const add = (ticker: string): void => {
@@ -134,7 +140,7 @@ export default function BacktestSettings({ setup, onChange, disabled }: Backtest
       </div>
 
       <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
-        <NumberField label="Starting capital" prefix="$" value={setup.capital} min={100} max={1_000_000_000} step={1000} onChange={(capital) => onChange({ capital })} disabled={disabled} className="w-[150px]" />
+        <NumberField label={prop ? 'Account size' : 'Starting capital'} prefix="$" value={setup.capital} min={100} max={1_000_000_000} step={1000} onChange={(capital) => onChange({ capital })} disabled={disabled} className="w-[150px]" />
         <SelectField label="Position size" value={setup.sizingMode} options={SIZING_OPTIONS} onChange={(sizingMode) => onChange({ sizingMode })} disabled={disabled} triggerClassName="min-w-[190px]" />
         {several && (
           <NumberField label="Most positions at once" value={setup.maxPositions} min={1} max={MAX_SYMBOLS} step={1} onChange={(value) => onChange({ maxPositions: Math.round(value) })} disabled={disabled} className="w-[170px]" />
@@ -160,6 +166,30 @@ export default function BacktestSettings({ setup, onChange, disabled }: Backtest
         </p>
       )}
 
+      <div className="space-y-3">
+        <div className="flex items-center gap-2">
+          <Switch id={propId} checked={prop !== null} disabled={disabled} onCheckedChange={(on) => onChange({ prop: on ? DEFAULT_PROP : null })} />
+          <Label htmlFor={propId} className="text-sm font-normal text-secondary-foreground">
+            Prop firm account (perps)
+          </Label>
+        </div>
+        {prop && (
+          <>
+            <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+              <NumberField label="Daily drawdown" suffix="%" value={prop.dailyPct} min={0.1} max={99} step={0.5} onChange={(dailyPct) => onChange({ prop: { ...prop, dailyPct } })} disabled={disabled} className="w-[130px]" />
+              <NumberField label="Max drawdown" suffix="%" value={prop.maxPct} min={0.1} max={99} step={0.5} onChange={(maxPct) => onChange({ prop: { ...prop, maxPct } })} disabled={disabled} className="w-[130px]" />
+              <SelectField label="Max counted from" value={prop.trailing ? 'peak' : 'start'} options={MAX_LOSS_OPTIONS} onChange={(value) => onChange({ prop: { ...prop, trailing: value === 'peak' } })} disabled={disabled} triggerClassName="min-w-[190px]" />
+              <Button variant="outline" className="h-9" disabled={disabled} onClick={() => onChange({ strategy: propFirmStrategy(), interval: '4h', sizingMode: 'compound', riskPct: 1 })}>
+                Use the starter strategy
+              </Button>
+            </div>
+            <p className="text-sm text-muted-foreground">
+              Reaching either limit is a breach, open trades included. The daily limit restarts at 00:00 UTC from the account value at that moment. The starter strategy replaces your rules and sets 4-hour candles and 1% risk per trade.
+            </p>
+          </>
+        )}
+      </div>
+
       <Collapsible open={costsOpen} onOpenChange={setCostsOpen}>
         <CollapsibleTrigger asChild>
           <Button variant="ghost" className="h-auto max-w-full flex-wrap justify-start gap-x-2 gap-y-1 px-1 py-1 text-left">
@@ -184,7 +214,7 @@ export default function BacktestSettings({ setup, onChange, disabled }: Backtest
             disabled={disabled}
             title="Each fill slips by the larger of the minimum and this multiple of the average candle range (ATR 14)"
           />
-          {shorts && symbols.some(isCrypto) && (
+          {(shorts || prop !== null) && symbols.some(isCrypto) && (
             <NumberField label="Funding per 8 hours" suffix="%" value={setup.fundingPct8h} min={MIN_FUNDING_PCT_8H} max={1} step={0.005} onChange={(fundingPct8h) => onChange({ fundingPct8h })} disabled={disabled} className="w-[150px]" />
           )}
           {shorts && symbols.some((symbol) => symbol !== '' && !isCrypto(symbol)) && (

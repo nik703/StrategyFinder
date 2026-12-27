@@ -1,8 +1,9 @@
-/** Runs the slow jobs (tuning, walk-forward testing, sensitivity) away from the page. */
+/** Runs the slow jobs (tuning, walk-forward testing, sensitivity, prop firm risks) away from the page. */
 
 import type { AccountAsset } from '../engine/account';
 import { IndicatorCache } from '../engine/indicators';
 import { combinations, nearbyResults, runGrid, walkForward, type Goal, type GridCell, type NearbyResult, type SettingRange, type TestPeriod, type WalkForwardResult } from '../engine/optimiser';
+import { compareRisks, type PropRules, type RiskLevel } from '../engine/propFirm';
 import type { Strategy } from '../types/strategy';
 import type { BacktestSettings, OHLCV } from '../types/trading';
 
@@ -11,13 +12,13 @@ interface JobBase {
   strategy: Strategy;
   period: TestPeriod;
 }
-export type StrategyJob = JobBase & ({ kind: 'nearby' } | { kind: 'optimise'; ranges: SettingRange[]; goal: Goal; steps: number });
+export type StrategyJob = JobBase & ({ kind: 'nearby' } | { kind: 'risks'; rules: PropRules; risks: number[]; days: number } | { kind: 'optimise'; ranges: SettingRange[]; goal: Goal; steps: number });
 
 export interface OptimiseResult {
   cells: GridCell[];
   walk: WalkForwardResult;
 }
-export type JobMessage = { type: 'progress'; done: number } | { type: 'done'; result: NearbyResult[] | OptimiseResult } | { type: 'error'; message: string };
+export type JobMessage = { type: 'progress'; done: number } | { type: 'done'; result: NearbyResult[] | RiskLevel[] | OptimiseResult } | { type: 'error'; message: string };
 
 /** Memory the indicators of all markets may use together. */
 const MEMORY = 256 * 1024 * 1024;
@@ -29,6 +30,10 @@ self.onmessage = ({ data: job }: MessageEvent<StrategyJob>): void => {
     const assets = job.assets.map(({ symbol, data, settings }): AccountAsset => ({ symbol, settings, ind: new IndicatorCache(data, MEMORY / job.assets.length) }));
     if (job.kind === 'nearby') {
       send({ type: 'done', result: nearbyResults(assets, job.strategy, job.period) });
+      return;
+    }
+    if (job.kind === 'risks') {
+      send({ type: 'done', result: compareRisks(assets, job.strategy, job.period, job.rules, job.risks, job.days) });
       return;
     }
     const total = combinations(job.ranges).length * (1 + job.steps);

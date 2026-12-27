@@ -9,6 +9,8 @@ Live site: <https://strategy-finder-wheat.vercel.app>
 - **Backtest**: pick one ticker, or several that share one account, choose the dates and build your rules.
   You get the return next to Buy & Hold, a chart with every trade, the account curve, monthly returns, the
   trade list (with a CSV download), the next signal and a Pine Script for TradingView.
+- **Prop firm account** (a switch on the Backtest page): enter the account size and the daily and max drawdown
+  limits to see when an account would have been breached, and how that depends on the risk per trade.
 - **Optimise**: choose one to three numbers of your strategy and a range for each. The app shows every
   combination in a heatmap, then tunes on one period and trades the next one, again and again, so you see
   results on prices the tuning never saw.
@@ -83,7 +85,7 @@ all read. Many adjustable numbers give a warning, not an error.
   indicator length (at least 250 candles) is loaded, where it exists, before the start date to warm the indicators up.
 - Every fill pays the fee (default 0.1%) and slippage: the larger of a fixed minimum (default 0.05%) and a
   multiple of ATR(14) (default 0.03 ×, never below 0.02 ×).
-- Strategies that also short pay financing: funding on crypto positions (default 0.01% per 8 hours), a
+- Strategies that also short, and prop firm accounts, pay financing: funding on crypto positions (default 0.01% per 8 hours), a
   borrow fee on short stocks (default 2% a year).
 - Positions use as much of the account as fits, or risk a fixed percentage at the stop
   (which needs a stop). There is no leverage.
@@ -98,6 +100,17 @@ All tickers trade from the same money, so a loss in one leaves less for the next
 limits how many are open together, and each gets at most that fraction of the account. When more signals
 come than there are free places, the tickers listed first win. Markets with different opening hours are
 walked in time order; a closed market keeps its last price. Buy & Hold splits the capital equally.
+
+### Prop firm accounts
+
+- An account is breached when its value reaches a limit, open trades included, at the worst price inside a candle.
+- The daily limit is a share of the account value at the last 00:00 UTC. The max limit is a share of the starting
+  balance or, if chosen, of the highest value so far. Firms differ: some measure the daily limit from the balance.
+- Every crypto position pays funding, as on a perpetual. Leverage, profit targets and minimum trading days are
+  not modelled.
+- The other results show the strategy as if it had kept trading after a breach.
+- The starter strategy (4-hour MACD with a 300-candle average, both ways) was chosen from 804 combinations on ten
+  coins before 2024. It rarely broke 5% / 10% limits at 1% risk, but its later profits were small.
 
 ### Optimiser and walk-forward test
 
@@ -143,6 +156,7 @@ src/engine/backtester.ts          Signals, one-market simulation, metrics, Buy &
 src/engine/portfolio.ts           Several markets on one account
 src/engine/account.ts             The entry point for both: runAccount
 src/engine/optimiser.ts           Grid, walk-forward test, sensitivity to small changes
+src/engine/propFirm.ts            Prop firm loss limits: breaches, survival, risk per trade
 src/engine/nextSignal.ts          What the strategy says about the next candle
 src/engine/strategyAst.ts         The one compiled form of a condition
 src/engine/strategyPine.ts, pine.ts  Pine Script export

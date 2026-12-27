@@ -2,6 +2,7 @@
 
 import type { AccountAsset } from '../engine/account';
 import type { Goal, NearbyResult, SettingRange, TestPeriod } from '../engine/optimiser';
+import type { PropRules, RiskLevel } from '../engine/propFirm';
 import type { Strategy } from '../types/strategy';
 import type { JobMessage, OptimiseResult, StrategyJob } from '../workers/strategy.worker';
 
@@ -40,6 +41,13 @@ const base = (assets: readonly AccountAsset[], strategy: Strategy, period: TestP
 
 export const startNearby = (assets: readonly AccountAsset[], strategy: Strategy, period: TestPeriod): RunningJob<NearbyResult[]> =>
   start({ ...base(assets, strategy, period), kind: 'nearby' });
+
+export const startRisks = (
+  assets: readonly AccountAsset[],
+  strategy: Strategy,
+  period: TestPeriod,
+  options: { rules: PropRules; risks: number[]; days: number },
+): RunningJob<RiskLevel[]> => start({ ...base(assets, strategy, period), ...options, kind: 'risks' });
 
 export const startOptimise = (
   assets: readonly AccountAsset[],

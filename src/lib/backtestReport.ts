@@ -76,6 +76,8 @@ export interface BacktestReport {
   benchmark: PerformanceMetrics;
   trades: TradeRow[];
   equity: Float64Array;
+  /** Worst account value inside each candle. */
+  equityLow: Float64Array;
   benchmarkEquity: Float64Array;
   /** Fall from the highest close so far to each candle's worst mark, in percent (≤ 0). */
   drawdown: Float64Array;
@@ -231,6 +233,7 @@ export function buildReport(assets: readonly AccountAsset[], strategy: Strategy,
     benchmark: benchmark.metrics,
     trades,
     equity: run.equity,
+    equityLow: run.equityLow,
     benchmarkEquity: benchmark.equity,
     drawdown,
     monthly: monthlyReturns(run.time, run.equity, capital),
