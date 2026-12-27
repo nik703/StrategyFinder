@@ -1,6 +1,6 @@
 /** Editor for a strategy: buy and short rules with and / or, separate exit rules, stops, targets and limits. */
 
-import { ArrowLeftRight, Plus, TriangleAlert, X } from 'lucide-react';
+import { ArrowLeftRight, Plus, Trash2, TriangleAlert } from 'lucide-react';
 import { useId, type ReactNode } from 'react';
 import { NumberField, SelectField, type ChoiceOption } from '@/components/common';
 import { Button } from '@/components/ui/button';
@@ -61,8 +61,8 @@ function ConditionRow({ condition, onChange, onRemove, disabled }: { condition: 
       {kind.fields.map((field) => (
         <RuleNumber key={`${kind.id}.${field.key}`} field={field} value={fieldValue(condition, field.key)} onChange={(value) => onChange(withField(condition, field.key, value))} disabled={disabled} />
       ))}
-      <Button variant="ghost" size="icon" onClick={onRemove} disabled={disabled} aria-label="Remove this condition" title="Remove">
-        <X />
+      <Button variant="outline" className="h-9" onClick={onRemove} disabled={disabled} aria-label="Remove this condition">
+        <Trash2 /> Remove
       </Button>
     </div>
   );
