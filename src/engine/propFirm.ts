@@ -1,11 +1,12 @@
 /**
- * Prop firm accounts: when one is breached or passed, and how often. An account is lost as soon as its value
+ * Prop firm accounts: when one is breached or passed, and how often. A challenge is one
+ * or more accounts in a row, each with a profit target, followed by a funded account without one. An account is lost as soon as its value
  * (open trades included, at the worst price inside each candle) reaches one of its `PropRules` limits.
  */
 
 import type { Strategy } from '../types/strategy';
 import { barRange, runAccount, type AccountAsset, type AccountOptions, type AccountRun } from './account';
-import { prepareSignals, runPortfolio } from './portfolio';
+import { prepareSignals, runPortfolio, type MarketSignals } from './portfolio';
 import { dayOf, LimitTracker, type PropRules } from './propLimits';
 
 /** The moment an account is over: it reached a loss limit (breached) or its profit target (passed). */
@@ -28,9 +29,9 @@ const DAY_MS = 86_400_000;
  * curve. The target counts at the close of a candle, open trades included; a limit reached inside
  * the same candle comes first.
  */
-export function accountEnd({ time, equity, equityLow }: AccountCurve, capital: number, rules: PropRules): AccountEnd | null {
+export function accountEnd({ time, equity, equityLow }: AccountCurve, capital: number, rules: PropRules, targetPct = 0): AccountEnd | null {
   const limits = new LimitTracker(rules, capital);
-  const target = rules.targetPct > 0 ? capital * (1 + rules.targetPct / 100) : Infinity;
+  const target = targetPct > 0 ? capital * (1 + targetPct / 100) : Infinity;
   const tolerance = 1e-9 * capital;
   for (let i = 0; i < time.length; i++) {
     limits.open(time[i]);
@@ -44,6 +45,17 @@ export function accountEnd({ time, equity, equityLow }: AccountCurve, capital: n
   return null;
 }
 
+/** One account: a step of the challenge, or the funded account. */
+export interface Stage {
+  /** 00:00 UTC of its first day. */
+  start: number;
+  end: AccountEnd | null;
+  /** Not ended, but with too little left above the max limit to trade on since then (only with `protect`). */
+  stuckAt: number | null;
+  /** Result when it ended, or at the last candle, in percent. */
+  returnPct: number;
+}
+
 export interface SurvivalRate {
   days: number;
   /** Accounts opened, each on another day. */
@@ -51,12 +63,14 @@ export interface SurvivalRate {
   /** Shares of those accounts, in percent. The rest was still trading at the end. */
   breachedPct: number;
   dailyPct: number;
+  /** Passed every step. */
   passedPct: number;
-  /** Not breached, but with too little left above the max limit to trade on (only with `protect`). */
+  /** For each step: the share that passed it of the accounts that began it (null = none began it). */
+  stepPct: (number | null)[];
   stuckPct: number;
-  /** Middle time the passed accounts took, in days (null = none passed). */
+  /** Middle time to pass every step, in days (null = none passed). */
   passDays: number | null;
-  /** Middle result of the accounts that were not breached, in percent (null = none). */
+  /** Without a target: middle result of the accounts that were not breached, in percent (null = none). */
   medianReturn: number | null;
 }
 
@@ -65,47 +79,139 @@ const median = (values: number[]): number | null => (values.length > 0 ? values.
 /** Most start days tried; longer tests are sampled evenly. */
 export const MAX_STARTS = 250;
 
-/** Open a new account on up to `MAX_STARTS` days of the test and trade it for `horizons` days (ascending). */
-export function survival(assets: readonly AccountAsset[], strategy: Strategy, options: AccountOptions, rules: PropRules, horizons: readonly number[]): SurvivalRate[] {
-  const capital = assets[0].settings.initialCapital;
-  const signals = prepareSignals(assets, strategy, options.end);
-  // Real first and last candle of the test, as whole days.
-  const ranges = assets.map(({ ind }) => ({ t: ind.data.t, range: barRange(ind.data.t, options.start, options.end) })).filter(({ range: [from, to] }) => to > from);
-  const first = Math.min(...ranges.map(({ t, range }) => dayOf(t[range[0]])));
-  const last = Math.max(...ranges.map(({ t, range }) => dayOf(t[range[1] - 1])));
-  return horizons.map((days) => {
-    const possible = last - first + 2 - days;
-    const starts = Math.max(0, Math.min(MAX_STARTS, possible));
-    const returns: number[] = [];
-    const passTimes: number[] = [];
-    let opened = 0;
-    let breached = 0;
-    let daily = 0;
-    let stuck = 0;
-    for (let k = 0; k < starts; k++) {
-      const start = (first + (starts > 1 ? Math.round((k * (possible - 1)) / (starts - 1)) : 0)) * DAY_MS;
-      const run = runPortfolio(assets, strategy, { ...options, start: Math.max(start, options.start), end: Math.min(start + days * DAY_MS, options.end), levels: false }, signals);
-      if (run.time.length === 0) continue;
-      opened++;
-      const end = accountEnd(run, capital, rules);
-      if (end === null || end.by === 'target') returns.push(((end?.value ?? run.equity[run.equity.length - 1]) / capital - 1) * 100);
-      else breached++;
-      if (end?.by === 'daily') daily++;
-      if (end === null && run.frozenAt !== null) stuck++;
-      if (end?.by === 'target') passTimes.push((end.time - start) / DAY_MS);
+/** Longest time a challenge may take before its funded account is left out of the count, in days. */
+const MAX_CHALLENGE_DAYS = 365;
+
+/** Opens accounts on chosen days of one test. Days are whole UTC days since 1970. */
+class AccountOpener {
+  readonly first: number;
+  readonly last: number;
+  private readonly signals: MarketSignals[];
+  /** Many accounts pass on the same day and go on alike. */
+  private readonly known = new Map<string, Stage | null>();
+
+  constructor(
+    private readonly assets: readonly AccountAsset[],
+    private readonly strategy: Strategy,
+    private readonly options: AccountOptions,
+    private readonly rules: PropRules,
+  ) {
+    this.signals = prepareSignals(assets, strategy, options.end);
+    // Real first and last candle of the test.
+    const ranges = assets.map(({ ind }) => ({ t: ind.data.t, range: barRange(ind.data.t, options.start, options.end) })).filter(({ range: [from, to] }) => to > from);
+    this.first = Math.min(...ranges.map(({ t, range }) => dayOf(t[range[0]])));
+    this.last = Math.max(...ranges.map(({ t, range }) => dayOf(t[range[1] - 1])));
+  }
+
+  /** Up to `MAX_STARTS` days, spread evenly, that leave room for `days` days. */
+  startDays(days: number): number[] {
+    const possible = this.last - this.first + 2 - days;
+    const count = Math.max(0, Math.min(MAX_STARTS, possible));
+    return Array.from({ length: count }, (_, k) => this.first + (count > 1 ? Math.round((k * (possible - 1)) / (count - 1)) : 0));
+  }
+
+  /** One account from `day` until before `endDay` (null = no candles there). */
+  stage(day: number, endDay: number, targetPct: number): Stage | null {
+    const key = `${day}:${endDay}:${targetPct}`;
+    const known = this.known.get(key);
+    if (known !== undefined) return known;
+    const { assets, strategy, options, rules, signals } = this;
+    const capital = assets[0].settings.initialCapital;
+    const run = runPortfolio(assets, strategy, { ...options, start: Math.max(day * DAY_MS, options.start), end: Math.min(endDay * DAY_MS, options.end), levels: false }, signals);
+    let stage: Stage | null = null;
+    if (run.time.length > 0) {
+      const end = accountEnd(run, capital, rules, targetPct);
+      stage = { start: day * DAY_MS, end, stuckAt: end === null ? run.frozenAt : null, returnPct: ((end?.value ?? run.equity[run.equity.length - 1]) / capital - 1) * 100 };
     }
-    const share = (count: number): number => (opened > 0 ? (count / opened) * 100 : 0);
-    return {
-      days,
-      starts: opened,
-      breachedPct: share(breached),
-      dailyPct: share(daily),
-      passedPct: share(passTimes.length),
-      stuckPct: share(stuck),
-      passDays: median(passTimes),
-      medianReturn: median(returns),
-    };
+    this.known.set(key, stage);
+    return stage;
+  }
+
+  /** The steps of a challenge, one after another. The next account opens at the first 00:00 UTC after a step is passed. */
+  challenge(day: number, endDay: number): { steps: Stage[]; passedOn: number | null } {
+    const steps: Stage[] = [];
+    let next = day;
+    for (const target of this.rules.targets) {
+      const stage = next < endDay ? this.stage(next, endDay, target) : null;
+      if (!stage) return { steps, passedOn: null };
+      steps.push(stage);
+      if (stage.end?.by !== 'target') return { steps, passedOn: null };
+      next = dayOf(stage.end.time) + 1;
+    }
+    return { steps, passedOn: next };
+  }
+}
+
+const shareOf = (count: number, total: number): number => (total > 0 ? (count / total) * 100 : 0);
+
+/** Count what happened to accounts. Each entry is the steps one account went through, never empty. */
+function countAccounts(days: number, accounts: { steps: Stage[]; passDays: number | null }[], targets: readonly number[]): SurvivalRate {
+  const lasts = accounts.map(({ steps }) => steps[steps.length - 1]);
+  const share = (test: (stage: Stage) => boolean): number => shareOf(lasts.filter(test).length, lasts.length);
+  return {
+    days,
+    starts: accounts.length,
+    breachedPct: share(({ end }) => end !== null && end.by !== 'target'),
+    dailyPct: share(({ end }) => end?.by === 'daily'),
+    passedPct: shareOf(accounts.filter(({ passDays }) => passDays !== null).length, accounts.length),
+    stepPct: targets.map((_, i) => {
+      const began = accounts.filter(({ steps }) => steps.length > i);
+      return began.length > 0 ? shareOf(began.filter(({ steps }) => steps[i].end?.by === 'target').length, began.length) : null;
+    }),
+    stuckPct: share(({ stuckAt }) => stuckAt !== null),
+    passDays: median(accounts.flatMap(({ passDays }) => (passDays === null ? [] : [passDays]))),
+    medianReturn: targets.length > 0 ? null : median(lasts.filter(({ end }) => end === null).map(({ returnPct }) => returnPct)),
+  };
+}
+
+/** Accounts from the given days on, without a target. */
+const countFunded = (opener: AccountOpener, startDays: number[], days: number): SurvivalRate =>
+  countAccounts(
+    days,
+    startDays.flatMap((day) => {
+      const stage = opener.stage(day, day + days, 0);
+      return stage ? [{ steps: [stage], passDays: null }] : [];
+    }),
+    [],
+  );
+
+function countChallenges(opener: AccountOpener, days: number, targets: readonly number[]): SurvivalRate {
+  if (targets.length === 0) return countFunded(opener, opener.startDays(days), days);
+  const accounts = opener.startDays(days).flatMap((day) => {
+    const { steps, passedOn } = opener.challenge(day, day + days);
+    return steps.length > 0 ? [{ steps, passDays: passedOn === null ? null : passedOn - day }] : [];
   });
+  return countAccounts(days, accounts, targets);
+}
+
+/** Open new accounts across the test and trade them for each of `horizons` days: the whole challenge, or the funded account if there is none. */
+export function survival(assets: readonly AccountAsset[], strategy: Strategy, options: AccountOptions, rules: PropRules, horizons: readonly number[]): SurvivalRate[] {
+  const opener = new AccountOpener(assets, strategy, options, rules);
+  return horizons.map((days) => countChallenges(opener, days, rules.targets));
+}
+
+export interface PropOutlook {
+  /** The account opened on the first day of the test: its steps, then the funded account until it ends. */
+  steps: Stage[];
+  funded: Stage | null;
+  /** Challenges within each number of days. Empty when the account is funded from the start. */
+  challenge: SurvivalRate[];
+  /** Funded accounts over each number of days: opened after passed challenges, or all across the test. */
+  fundedRates: SurvivalRate[];
+}
+
+export function propOutlook(assets: readonly AccountAsset[], strategy: Strategy, options: AccountOptions, rules: PropRules, horizons: readonly number[], fundedDays: readonly number[]): PropOutlook {
+  const opener = new AccountOpener(assets, strategy, options, rules);
+  const end = opener.last + 1;
+  const { steps, passedOn } = opener.challenge(opener.first, end);
+  const isChallenge = rules.targets.length > 0;
+  const passedDays = isChallenge ? opener.startDays(1).flatMap((day) => opener.challenge(day, Math.min(day + MAX_CHALLENGE_DAYS, end)).passedOn ?? []) : [];
+  return {
+    steps,
+    funded: passedOn !== null && passedOn < end ? opener.stage(passedOn, end, 0) : null,
+    challenge: isChallenge ? horizons.map((days) => countChallenges(opener, days, rules.targets)) : [],
+    fundedRates: fundedDays.map((days) => countFunded(opener, isChallenge ? passedDays.filter((day) => day + days <= end) : opener.startDays(days), days)),
+  };
 }
 
 export interface RiskLevel {

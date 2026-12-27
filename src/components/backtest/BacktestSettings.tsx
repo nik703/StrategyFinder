@@ -25,6 +25,14 @@ const SIZING_OPTIONS: ChoiceOption<SizingMode>[] = [
   { value: 'compound', label: 'Risk % of the account' },
   { value: 'fixed', label: 'Risk % of the start' },
 ];
+type StepCount = '0' | '1' | '2';
+const ACCOUNT_TYPES: ChoiceOption<StepCount>[] = [
+  { value: '0', label: 'Direct' },
+  { value: '1', label: '1-step' },
+  { value: '2', label: '2-step' },
+];
+/** Common targets; every firm sets its own. */
+const DEFAULT_TARGETS: Record<StepCount, number[]> = { 0: [], 1: [10], 2: [8, 5] };
 const MAX_LOSS_OPTIONS: ChoiceOption<PropRules['maxFrom']>[] = [
   { value: 'start', label: 'Fixed, from the start' },
   { value: 'dayEnd', label: 'End-of-day trailing' },
@@ -186,10 +194,14 @@ export default function BacktestSettings({ setup, onChange, disabled }: Backtest
         {prop && (
           <>
             <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+              <SelectField label="Account type" value={String(prop.targets.length) as StepCount} options={ACCOUNT_TYPES} onChange={(steps) => onChange({ prop: { ...prop, targets: DEFAULT_TARGETS[steps] } })} disabled={disabled} triggerClassName="min-w-[130px]" />
               <NumberField label="Daily drawdown" suffix="%" value={prop.dailyPct} min={0.1} max={99} step={0.5} onChange={(dailyPct) => onChange({ prop: { ...prop, dailyPct } })} disabled={disabled} className="w-[130px]" />
               <NumberField label="Max drawdown" suffix="%" value={prop.maxPct} min={0.1} max={99} step={0.5} onChange={(maxPct) => onChange({ prop: { ...prop, maxPct } })} disabled={disabled} className="w-[130px]" />
               <SelectField label="Max drawdown type" value={prop.maxFrom} options={MAX_LOSS_OPTIONS} onChange={(maxFrom) => onChange({ prop: { ...prop, maxFrom } })} disabled={disabled} triggerClassName="min-w-[190px]" />
-              <NumberField label="Account target" suffix="%" value={prop.targetPct} min={0} max={1000} step={0.5} onChange={(targetPct) => onChange({ prop: { ...prop, targetPct } })} disabled={disabled} className="w-[130px]" />
+              {prop.targets.map((target, step) => (
+                // Steps have no identity of their own: the index is the step.
+                <NumberField key={step} label={prop.targets.length > 1 ? `Step ${step + 1} target` : 'Account target'} suffix="%" value={target} min={0.5} max={1000} step={0.5} onChange={(value) => onChange({ prop: { ...prop, targets: prop.targets.map((entry, i) => (i === step ? value : entry)) } })} disabled={disabled} className="w-[130px]" />
+              ))}
               <Button variant="outline" className="h-9" disabled={disabled} onClick={() => onChange({ strategy: propFirmStrategy(), interval: '4h', sizingMode: 'compound', riskPct: 1 })}>
                 Use the starter strategy
               </Button>
@@ -210,7 +222,7 @@ export default function BacktestSettings({ setup, onChange, disabled }: Backtest
             </div>
             <p className="text-sm text-muted-foreground">
               Reaching a limit is a breach, open trades included. You may lose {fmtUsd((setup.capital * prop.maxPct) / 100)} in total, {MAX_LOSS_TEXT[prop.maxFrom]}. The daily limit restarts at 00:00 UTC from the account value at that moment.
-              {prop.targetPct > 0 ? ` The account passes when a candle closes with ${fmtUsd((setup.capital * prop.targetPct) / 100)} profit, open trades included.` : ' Set an account target to see how often an account passes.'}
+              {prop.targets.length > 0 ? ` ${prop.targets.length > 1 ? 'A step' : 'The account'} passes when a candle closes with ${prop.targets.map((target) => fmtUsd((setup.capital * target) / 100)).join(', then ')} profit, open trades included. ${prop.targets.length > 1 ? 'Each step and the funded account start' : 'The funded account starts'} at the next 00:00 UTC with a full balance and the same limits.` : ' The account is funded from the first day, so there is no profit target.'}
               {prop.protect && ' Stops are set at each candle so that all of them together end 0.5% of the account size above the nearest limit; only a price gap can go past that. An account with too little room left stops trading.'} The starter strategy replaces your rules and sets 4-hour candles and 1% risk per trade.
             </p>
           </>

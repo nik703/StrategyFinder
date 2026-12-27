@@ -13,8 +13,11 @@ export interface PropRules {
    * ("end-of-day trailing"), or the highest value at the close of any candle.
    */
   maxFrom: 'start' | 'dayEnd' | 'peak';
-  /** Profit that passes the account, in percent of the account size (0 = no target). */
-  targetPct: number;
+  /**
+   * Profit that passes each step of the challenge, in percent of the account size. Every step and the
+   * funded account after them are new accounts with the same limits. Empty = funded from the start.
+   */
+  targets: number[];
   /** Close every position at the last price before 00:00 UTC. */
   closeDaily: boolean;
   /** Keep the stops of all open positions together above the limits, and size new ones to fit. */

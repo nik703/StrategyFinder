@@ -3,7 +3,7 @@
 import type { AccountAsset } from '../engine/account';
 import { IndicatorCache } from '../engine/indicators';
 import { combinations, nearbyResults, runGrid, walkForward, type Goal, type GridCell, type NearbyResult, type SettingRange, type TestPeriod, type WalkForwardResult } from '../engine/optimiser';
-import { compareRisks, survival, type RiskLevel, type SurvivalRate } from '../engine/propFirm';
+import { compareRisks, propOutlook, type PropOutlook, type RiskLevel } from '../engine/propFirm';
 import type { PropRules } from '../engine/propLimits';
 import type { Strategy } from '../types/strategy';
 import type { BacktestSettings, OHLCV } from '../types/trading';
@@ -13,13 +13,13 @@ interface JobBase {
   strategy: Strategy;
   period: TestPeriod;
 }
-export type StrategyJob = JobBase & ({ kind: 'nearby' } | { kind: 'survival'; rules: PropRules; horizons: number[] } | { kind: 'risks'; rules: PropRules; risks: number[]; days: number } | { kind: 'optimise'; ranges: SettingRange[]; goal: Goal; steps: number });
+export type StrategyJob = JobBase & ({ kind: 'nearby' } | { kind: 'outlook'; rules: PropRules; horizons: number[]; fundedDays: number[] } | { kind: 'risks'; rules: PropRules; risks: number[]; days: number } | { kind: 'optimise'; ranges: SettingRange[]; goal: Goal; steps: number });
 
 export interface OptimiseResult {
   cells: GridCell[];
   walk: WalkForwardResult;
 }
-export type JobMessage = { type: 'progress'; done: number } | { type: 'done'; result: NearbyResult[] | SurvivalRate[] | RiskLevel[] | OptimiseResult } | { type: 'error'; message: string };
+export type JobMessage = { type: 'progress'; done: number } | { type: 'done'; result: NearbyResult[] | PropOutlook | RiskLevel[] | OptimiseResult } | { type: 'error'; message: string };
 
 /** Memory the indicators of all markets may use together. */
 const MEMORY = 256 * 1024 * 1024;
@@ -33,8 +33,8 @@ self.onmessage = ({ data: job }: MessageEvent<StrategyJob>): void => {
       send({ type: 'done', result: nearbyResults(assets, job.strategy, job.period) });
       return;
     }
-    if (job.kind === 'survival') {
-      send({ type: 'done', result: survival(assets, job.strategy, job.period, job.rules, job.horizons) });
+    if (job.kind === 'outlook') {
+      send({ type: 'done', result: propOutlook(assets, job.strategy, job.period, job.rules, job.horizons, job.fundedDays) });
       return;
     }
     if (job.kind === 'risks') {
