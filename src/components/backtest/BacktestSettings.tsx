@@ -12,7 +12,7 @@ import { Switch } from '@/components/ui/switch';
 import { TICKER_PATTERN } from '@/data/candles';
 import type { PropRules } from '@/engine/propLimits';
 import { propFirmStrategy } from '@/engine/ruleCatalog';
-import { DEFAULT_PROP, MAX_SYMBOLS, presetStart, toDay, type BacktestSetup, type SizingMode } from '@/lib/backtestSetup';
+import { breakoutTurbo, DEFAULT_PROP, MAX_SYMBOLS, presetStart, toDay, type BacktestSetup, type SizingMode } from '@/lib/backtestSetup';
 import { fmtUsd } from '@/lib/format';
 import { isCrypto, PRESET_TICKERS } from '@/lib/markets';
 import { cn } from '@/lib/utils';
@@ -205,6 +205,17 @@ export default function BacktestSettings({ setup, onChange, disabled }: Backtest
               <Button variant="outline" className="h-9" disabled={disabled} onClick={() => onChange({ strategy: propFirmStrategy(), interval: '4h', sizingMode: 'compound', riskPct: 1 })}>
                 Use the starter strategy
               </Button>
+              <Button
+                variant="outline"
+                className="h-9"
+                disabled={disabled}
+                onClick={() => {
+                  setSeveral(true);
+                  onChange(breakoutTurbo());
+                }}
+              >
+                Breakout Turbo 25K
+              </Button>
             </div>
             <div className="flex flex-wrap gap-x-6 gap-y-3">
               <div className="flex items-center gap-2">
@@ -223,7 +234,7 @@ export default function BacktestSettings({ setup, onChange, disabled }: Backtest
             <p className="text-sm text-muted-foreground">
               Reaching a limit is a breach, open trades included. You may lose {fmtUsd((setup.capital * prop.maxPct) / 100)} in total, {MAX_LOSS_TEXT[prop.maxFrom]}. The daily limit restarts at 00:00 UTC from the account value at that moment.
               {prop.targets.length > 0 ? ` ${prop.targets.length > 1 ? 'A step' : 'The account'} passes when a candle closes with ${prop.targets.map((target) => fmtUsd((setup.capital * target) / 100)).join(', then ')} profit, open trades included. ${prop.targets.length > 1 ? 'Each step and the funded account start' : 'The funded account starts'} at the next 00:00 UTC with a full balance and the same limits.` : ' The account is funded from the first day, so there is no profit target.'}
-              {prop.protect && ' Stops are set at each candle so that all of them together end 0.5% of the account size above the nearest limit; only a price gap can go past that. An account with too little room left stops trading.'} The starter strategy replaces your rules and sets 4-hour candles and 1% risk per trade.
+              {prop.protect && ' Stops are set at each candle so that all of them together end 0.5% of the account size above the nearest limit; only a price gap can go past that. An account with too little room left stops trading.'} The starter strategy replaces your rules and sets 4-hour candles and 1% risk per trade. Breakout Turbo 25K fills in the limits of that account, four coins, and the strategy that passed it most often in tests, at 0.5% risk.
             </p>
           </>
         )}

@@ -282,13 +282,21 @@ export function defaultStrategy(): Strategy {
   };
 }
 
-/**
- * Starter for prop firm accounts, meant for 4-hour crypto candles and 1% risk per trade: MACD crosses
- * in the direction of a long average, both ways, with a wide stop. Of eight kinds of rules it had the
- * steadiest results over ten coins on prices before 2024; its later profits were small.
- */
-export function propFirmStrategy(): Strategy {
+/** MACD crosses in the direction of a long average, both ways, with a wide stop. */
+function macdTrend(averagePeriod: number, timeStop: number | null): Strategy {
   const macd = (op: CmpOp): Condition => ({ ind: 'MACD', fast: 24, slow: 52, signal: 18, variant: 'signal', op });
-  const long: SideRules = { entry: [[macd('cross_above'), { ind: 'PRICE_MA', maType: 'SMA', period: 300, op: 'gt' }]], exit: [[macd('lt')]] };
-  return { long, short: mirrorSide(long), stop: { kind: 'atr', period: 14, mult: 4 }, target: null, trailing: null, breakevenR: null, timeStop: null };
+  const long: SideRules = { entry: [[macd('cross_above'), { ind: 'PRICE_MA', maType: 'SMA', period: averagePeriod, op: 'gt' }]], exit: [[macd('lt')]] };
+  return { long, short: mirrorSide(long), stop: { kind: 'atr', period: 14, mult: 4 }, target: null, trailing: null, breakevenR: null, timeStop };
 }
+
+/**
+ * Starter for prop firm accounts, meant for 4-hour crypto candles and at most 1% risk per trade. Of eight
+ * kinds of rules it had the steadiest results over ten coins on prices before 2024; its later profits were small.
+ */
+export const propFirmStrategy = (): Strategy => macdTrend(300, null);
+
+/**
+ * For a 9% target with a fixed 3% max loss, on 4-hour crypto candles at 0.5% risk per trade. Chosen on
+ * prices before 2024; it ranked first of ten trading styles on the prices after that.
+ */
+export const turboStrategy = (): Strategy => macdTrend(200, 40);

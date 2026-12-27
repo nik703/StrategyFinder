@@ -125,6 +125,10 @@ walked in time order; a closed market keeps its last price. Buy & Hold splits th
   coins before 2024. At 1% risk it rarely broke fixed 5% / 10% limits, but its later profits were small. It holds trades
   for days: closing them daily turned its profit into a loss.
 
+- **Breakout Turbo 25K** fills in that account (9% target, 3% daily, max loss fixed at $24,250), BTC, SOL, HYPE and ZEC,
+  and a 4-hour MACD strategy at 0.5% risk. Ten trading styles were tuned on prices before 2024 and compared on 2024-2026:
+  it passed most often, 59% within a year, but only 31% for accounts started in 2024. With a trailing max loss it fails.
+
 ### Optimiser and walk-forward test
 
 - At most three settings, 25 values each and 1,000 combinations.

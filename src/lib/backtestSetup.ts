@@ -1,7 +1,7 @@
 /** Everything a backtest needs from the user: markets, dates, money, costs and the strategy. */
 
 import { TICKER_PATTERN } from '../data/candles';
-import { checkStrategy, defaultStrategy, longestLookback } from '../engine/ruleCatalog';
+import { checkStrategy, defaultStrategy, longestLookback, turboStrategy } from '../engine/ruleCatalog';
 import type { PropRules } from '../engine/propLimits';
 import type { Strategy } from '../types/strategy';
 import {
@@ -24,6 +24,21 @@ export const MAX_SYMBOLS = 10;
 /** First day Binance has candles for; Yahoo's daily history goes back much further for older stocks. */
 const FIRST_CRYPTO_DAY = Date.UTC(2017, 7, 17);
 const FIRST_STOCK_DAY = Date.UTC(1990, 0, 1);
+
+/**
+ * Breakout 1-Step Turbo, $25,000: 9% target, 3% daily loss from the value at the end of the day before, and
+ * a max loss fixed at 3% below the start. With the strategy and markets that were tested for it.
+ */
+export const breakoutTurbo = (): Partial<BacktestSetup> => ({
+  prop: { dailyPct: 3, maxPct: 3, maxFrom: 'start', targets: [9], closeDaily: false, protect: false },
+  capital: 25_000,
+  symbols: ['BTC-USD', 'SOL-USD', 'HYPE32196-USD', 'ZEC-USD'],
+  maxPositions: 4,
+  interval: '4h',
+  sizingMode: 'compound',
+  riskPct: 0.5,
+  strategy: turboStrategy(),
+});
 
 /** Common limits of a perpetuals prop firm account; every firm sets its own. */
 export const DEFAULT_PROP: PropRules = { dailyPct: 5, maxPct: 10, maxFrom: 'start', targets: [10], closeDaily: false, protect: false };

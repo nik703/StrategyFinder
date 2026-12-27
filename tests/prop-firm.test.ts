@@ -10,7 +10,7 @@ import { accountEnd, compareRisks, propOutlook, survival, type AccountCurve } fr
 import type { PropRules } from '../src/engine/propLimits';
 import { checkStrategy, propFirmStrategy } from '../src/engine/ruleCatalog';
 import { strategyToPine } from '../src/engine/strategyPine';
-import { defaultSetup, resolveSetup, settingsFor } from '../src/lib/backtestSetup';
+import { breakoutTurbo, defaultSetup, resolveSetup, settingsFor } from '../src/lib/backtestSetup';
 import type { Strategy } from '../src/types/strategy';
 
 const HOUR = 3_600_000;
@@ -79,6 +79,19 @@ describe('a prop firm setup', () => {
     expect(checkStrategy(strategy).errors).toEqual([]);
     expect(strategy.short?.entry[0]).toMatchObject([{ op: 'cross_below' }, { op: 'lt' }]);
     expect(strategy.stop).not.toBeNull();
+  });
+
+  it('has a preset for the Breakout Turbo account', () => {
+    const turbo = { ...defaultSetup(now), ...breakoutTurbo() };
+    expect(resolveSetup(turbo, now).ok).toBe(true);
+    expect(checkStrategy(turbo.strategy).errors).toEqual([]);
+    // $24,250 never moves, also after a profit; the daily limit follows the value at the end of the day before.
+    const rules = turbo.prop!;
+    const values = (...closes: number[]): AccountCurve => curve(closes.map((close) => [close, close]), DAY);
+    expect(accountEnd(values(25_000, 25_600, 25_100, 24_600, 24_251), turbo.capital, rules, 9)).toBeNull();
+    expect(accountEnd(values(25_000, 25_600, 25_100, 24_600, 24_250), turbo.capital, rules, 9)).toMatchObject({ index: 4, by: 'max', level: 24_250 });
+    expect(accountEnd(values(26_000, 25_220), turbo.capital, rules, 9)).toMatchObject({ index: 1, by: 'daily', level: 25_220 });
+    expect(accountEnd(values(26_500, 27_250), turbo.capital, rules, 9)).toMatchObject({ index: 1, by: 'target' });
   });
 
   it('charges funding on long-only crypto as well, because the positions are perpetuals', () => {
