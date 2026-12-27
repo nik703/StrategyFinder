@@ -2,7 +2,7 @@
 
 import { TICKER_PATTERN } from '../data/candles';
 import { checkStrategy, defaultStrategy, longestLookback, turboStrategy } from '../engine/ruleCatalog';
-import type { PropRules } from '../engine/propLimits';
+import { MIN_PAYOUT, type PropRules } from '../engine/propLimits';
 import type { Strategy } from '../types/strategy';
 import {
   INTERVAL_MS,
@@ -27,10 +27,11 @@ const FIRST_STOCK_DAY = Date.UTC(1990, 0, 1);
 
 /**
  * Breakout 1-Step Turbo, $25,000: 9% target, 3% daily loss from the value at the end of the day before, and
- * a max loss fixed at 3% below the start. With the strategy and markets that were tested for it.
+ * a max loss fixed at 3% below the start. Payouts leave $500 or more of the profit in the account, because
+ * the fixed limit does not move down with them. With the strategy and markets that were tested for it.
  */
 export const breakoutTurbo = (): Partial<BacktestSetup> => ({
-  prop: { dailyPct: 3, maxPct: 3, maxFrom: 'start', targets: [9], closeDaily: false, protect: false },
+  prop: { dailyPct: 3, maxPct: 3, maxFrom: 'start', targets: [9], payout: { trigger: 1_000, amount: 500, sharePct: 80, closeTrades: false }, closeDaily: false, protect: false },
   capital: 25_000,
   symbols: ['BTC-USD', 'SOL-USD', 'HYPE32196-USD', 'ZEC-USD'],
   maxPositions: 4,
@@ -41,7 +42,7 @@ export const breakoutTurbo = (): Partial<BacktestSetup> => ({
 });
 
 /** Common limits of a perpetuals prop firm account; every firm sets its own. */
-export const DEFAULT_PROP: PropRules = { dailyPct: 5, maxPct: 10, maxFrom: 'start', targets: [10], closeDaily: false, protect: false };
+export const DEFAULT_PROP: PropRules = { dailyPct: 5, maxPct: 10, maxFrom: 'start', targets: [10], payout: null, closeDaily: false, protect: false };
 
 /** full: the whole share of a position · compound: risk % of the account · fixed: risk % of the starting capital. */
 export type SizingMode = 'full' | 'compound' | 'fixed';
@@ -152,6 +153,11 @@ export function resolveSetup(setup: BacktestSetup, now: number = Date.now()): Re
   const { interval, prop } = setup;
   if (prop && ![prop.dailyPct, prop.maxPct].every((pct) => pct > 0 && pct < 100)) return fail('The drawdown limits must be between 0 and 100%.');
   if (prop && !prop.targets.every((target) => target > 0 && target <= 1000)) return fail('The profit target must be above 0 and at most 1000%.');
+  if (prop?.payout) {
+    const { trigger, amount, sharePct } = prop.payout;
+    if (!(sharePct > 0 && sharePct <= 100)) return fail('Your share of a payout must be above 0 and at most 100%.');
+    if (!((Math.min(trigger, amount ?? trigger) * sharePct) / 100 >= MIN_PAYOUT)) return fail(`A payout must leave you at least $${MIN_PAYOUT}: take out $${Math.ceil((MIN_PAYOUT / sharePct) * 100)} or more.`);
+  }
   const symbols = [...new Set(setup.symbols.map((symbol) => symbol.trim().toUpperCase()).filter(Boolean))];
   if (symbols.length === 0) return fail('Enter a ticker, for example BTC-USD or NVDA.');
   const invalid = symbols.find((symbol) => !TICKER_PATTERN.test(symbol));

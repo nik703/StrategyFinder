@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { Segmented } from '@/components/common';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import type { PropOutlook, RiskLevel, Stage, SurvivalRate } from '@/engine/propFirm';
+import { cashOut, type PropOutlook, type RiskLevel, type Stage, type SurvivalRate } from '@/engine/propFirm';
 import type { PropRules } from '@/engine/propLimits';
 import type { CompletedRun } from '@/lib/backtestRun';
 import { fmtDate, fmtDateTime, fmtInt, fmtPct, fmtUsd, toneClass } from '@/lib/format';
@@ -13,7 +13,9 @@ import { startOutlook, startRisks } from '@/lib/strategyJobs';
 import { cn } from '@/lib/utils';
 
 const HORIZONS = [30, 90, 180, 365];
-const FUNDED_DAYS = [30, 90, 180];
+const FUNDED_DAYS = HORIZONS;
+/** Payouts listed for the example account. */
+const MAX_PAYOUTS = 12;
 const RISKS = [0.25, 0.5, 1, 1.5, 2, 3];
 const DAY_OPTIONS = HORIZONS.map((days) => ({ value: String(days), label: `${days} days` }));
 const MAX_BASE: Record<PropRules['maxFrom'], string> = { start: 'account size', dayEnd: 'highest value at any 00:00 UTC', peak: 'highest value so far' };
@@ -59,6 +61,21 @@ function RateTable<T>({ rows, columns, rowKey, isActive }: { rows: T[]; columns:
   );
 }
 
+interface PaidOut {
+  time: number;
+  amount: number;
+  balance: number;
+  own: number;
+  total: number;
+}
+const PAYOUT_COLUMNS: Column<PaidOut>[] = [
+  { head: 'Payout', value: ({ time }) => fmtDate(time) },
+  { head: 'From account', value: ({ amount }) => fmtUsd(amount) },
+  { head: 'To you', value: ({ own }) => fmtUsd(own), tone: () => 'text-up' },
+  { head: 'Balance after', value: ({ balance }) => fmtUsd(balance) },
+  { head: 'Cashed out in total', value: ({ total }) => fmtUsd(total) },
+];
+
 type RateColumn = Column<SurvivalRate>;
 const share = (head: string, pick: (rate: SurvivalRate) => number | null, tone?: string): RateColumn => ({
   head,
@@ -72,6 +89,11 @@ const BREACHED = share('Breached', (rate) => rate.breachedPct, 'text-down');
 const OUT_OF_ROOM = share('Out of room', (rate) => rate.stuckPct, 'text-warn');
 const TYPICAL: RateColumn = { head: 'Typical result', value: ({ medianReturn }) => (medianReturn === null ? null : fmtPct(medianReturn, true)), tone: ({ medianReturn }) => toneClass(medianReturn) };
 const ACCOUNTS: RateColumn = { head: 'Accounts', value: ({ starts }) => fmtInt(starts) };
+const CASH: RateColumn[] = [
+  share('Got a payout', ({ payout }) => payout?.paidPct ?? null, 'text-up'),
+  { head: 'Typical cash', value: ({ payout }) => (payout ? fmtUsd(payout.medianCash) : null) },
+  { head: 'Average cash', value: ({ payout }) => (payout ? fmtUsd(payout.averageCash) : null) },
+];
 const remaining = ({ passedPct, breachedPct, stuckPct }: SurvivalRate): number => Math.max(0, 100 - passedPct - breachedPct - stuckPct);
 
 export default function PropFirmCard({ run, rules }: { run: CompletedRun; rules: PropRules }): JSX.Element {
@@ -79,6 +101,7 @@ export default function PropFirmCard({ run, rules }: { run: CompletedRun; rules:
   const { capital, strategy } = setup;
   const { targets } = rules;
   const isChallenge = targets.length > 0;
+  const payout = rules.maxFrom === 'start' ? rules.payout : null;
   const twoSteps = targets.length > 1;
   const [loaded, setLoaded] = useState<{ run: CompletedRun; outlook: PropOutlook } | null>(null);
   const [levels, setLevels] = useState<{ run: CompletedRun; days: number; results: RiskLevel[] } | null>(null);
@@ -114,8 +137,11 @@ export default function PropFirmCard({ run, rules }: { run: CompletedRun; rules:
     if (end?.by === 'target') return `passed on ${when(end.time)}, after ${fmtInt(Math.floor(end.time / DAY_MS) + 1 - start / DAY_MS)} days.`;
     if (end) return `breached on ${when(end.time)}. The ${end.by} limit was hit: the account was worth ${fmtUsd(end.value)} at the worst price of that candle, and the limit stood at ${fmtUsd(end.level)}.`;
     if (stuckAt !== null) return `no new trades since ${when(stuckAt)}: too little was left above the max limit, so in practice it failed.`;
-    return `still trading at the end of the test, at ${fmtPct(returnPct, true)}.`;
+    return `still trading at the end of the test, with a balance of ${fmtUsd(capital * (1 + returnPct / 100))}.`;
   };
+  const paid = outlook?.funded?.payouts ?? [];
+  const totals = paid.map((entry, i): PaidOut => ({ ...entry, own: cashOut([entry], payout?.sharePct ?? 0), total: cashOut(paid.slice(0, i + 1), payout?.sharePct ?? 0) }));
+  const cash = cashOut(paid, payout?.sharePct ?? 0);
   const stages = outlook ? [...outlook.steps.map((stage, i) => ({ name: twoSteps ? `Step ${i + 1}` : 'Challenge', stage })), ...(outlook.funded ? [{ name: 'Funded account', stage: outlook.funded }] : [])] : [];
   const lastStep = outlook?.steps[outlook.steps.length - 1];
   const passed = isChallenge && outlook !== null && outlook.steps.length === targets.length && lastStep?.end?.by === 'target';
@@ -137,8 +163,8 @@ export default function PropFirmCard({ run, rules }: { run: CompletedRun; rules:
     { head: 'Usual time to pass', value: ({ passDays }) => (passDays === null ? null : `${Math.round(passDays)} days`) },
     ACCOUNTS,
   ];
-  const fundedColumns: RateColumn[] = [{ head: 'Within', value: ({ days }) => `${days} days` }, share('Survived', remaining), BREACHED, ...canStick, TYPICAL, ACCOUNTS];
-  const riskRates = [...(isChallenge ? [share(twoSteps ? 'Passed both' : 'Passed', (rate) => rate.passedPct, 'text-up')] : []), BREACHED, ...canStick, ...(isChallenge ? [] : [TYPICAL])];
+  const fundedColumns: RateColumn[] = [{ head: 'Within', value: ({ days }) => `${days} days` }, share('Survived', remaining), BREACHED, ...canStick, ...(payout ? CASH : [TYPICAL]), ACCOUNTS];
+  const riskRates = [...(isChallenge ? [share(twoSteps ? 'Passed both' : 'Passed', (rate) => rate.passedPct, 'text-up')] : []), BREACHED, ...canStick, ...(isChallenge ? [] : payout ? CASH : [TYPICAL])];
   const riskColumns: Column<RiskLevel>[] = [
     { head: 'Risk', value: ({ riskPct }) => `${riskPct}%` },
     ...riskRates.map(({ head, value, tone }): Column<RiskLevel> => ({ head, value: (level) => value(level.survival), tone: (level) => tone?.(level.survival) ?? false })),
@@ -172,6 +198,17 @@ export default function PropFirmCard({ run, rules }: { run: CompletedRun; rules:
                   </li>
                 ))}
               </ul>
+              {payout && outlook.funded && (
+                <div className="mt-2 rounded-lg border border-border p-3">
+                  <p className="text-xs text-muted-foreground">Cashed out by this account, your {payout.sharePct}%</p>
+                  <p className={cn('num text-xl font-semibold', cash > 0 && 'text-up')}>{fmtUsd(cash)}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {paid.length === 0 ? 'No payout was possible.' : `${fmtInt(paid.length)} ${paid.length === 1 ? 'payout' : 'payouts'}, ${fmtUsd(cash / (payout.sharePct / 100))} taken from the account before the split.`}
+                  </p>
+                  {paid.length > 0 && <RateTable rows={totals.slice(-MAX_PAYOUTS)} columns={PAYOUT_COLUMNS} rowKey={({ time }) => time} />}
+                  {paid.length > MAX_PAYOUTS && <p className="mt-1 text-xs text-muted-foreground">Only the last {MAX_PAYOUTS} payouts are listed.</p>}
+                </div>
+              )}
               <p className="mt-1 text-xs text-muted-foreground">The other results on this page show one account that never stops trading.</p>
             </div>
             {isChallenge && (
@@ -188,7 +225,7 @@ export default function PropFirmCard({ run, rules }: { run: CompletedRun; rules:
               <h3 className="font-medium text-foreground">{isChallenge ? 'After passing: the funded account' : 'How a funded account does'}</h3>
               <RateTable rows={outlook.fundedRates} columns={fundedColumns} rowKey={({ days }) => days} />
               <p className="mt-1 text-xs text-muted-foreground">
-                {isChallenge ? 'Only accounts that passed within a year, each going on from the day after it passed. ' : 'Each account starts on another day of the test. Their periods overlap, so they are not independent tries. '}Typical result: the one in the middle of all accounts that were not breached, before the firm takes its share and without withdrawals.
+                {isChallenge ? 'Only accounts that passed within a year, each going on from the day after it passed. ' : 'Each account starts on another day of the test. Their periods overlap, so they are not independent tries. '}{payout ? `Cash is your ${payout.sharePct}% of the payouts within that time, over all accounts, breached ones included. Typical: the account in the middle. ` : ''}{!payout && 'Typical result: the one in the middle of all accounts that were not breached, before the firm takes its share and without withdrawals.'}
                 {!isChallenge && rules.protect && ' Out of room: too little left above the max limit to open another trade, so in practice these failed too.'}
               </p>
             </div>
@@ -208,7 +245,7 @@ export default function PropFirmCard({ run, rules }: { run: CompletedRun; rules:
             <>
               <RateTable rows={levels.results} columns={riskColumns} rowKey={({ riskPct }) => riskPct} isActive={({ riskPct }) => setup.sizingMode !== 'full' && setup.riskPct === riskPct} />
               <p className="mt-1 text-xs text-muted-foreground">
-                {isChallenge ? 'Passed and breached: the challenge' : 'Breached and typical result'} within {riskDays} days. Whole test and max drawdown: one account that keeps trading. Positions never exceed the account, so there is no leverage.
+                {isChallenge ? 'Passed and breached: the challenge' : payout ? 'Breached and cash' : 'Breached and typical result'} within {riskDays} days. Whole test and max drawdown: one account that keeps trading. Positions never exceed the account, so there is no leverage.
               </p>
             </>
           )}

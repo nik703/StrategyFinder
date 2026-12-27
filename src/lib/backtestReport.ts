@@ -11,7 +11,7 @@ import { compileCondition, seriesKey, type SeriesNode } from '../engine/strategy
 import type { Strategy } from '../types/strategy';
 import type { OHLCV, PerformanceMetrics } from '../types/trading';
 
-export type ExitReason = 'Stop' | 'Trailing stop' | 'Breakeven stop' | 'Target' | 'Exit rule' | 'Reversed' | 'Time limit' | 'Still open at the end' | 'Account wiped out' | 'End of day' | 'Limit stop';
+export type ExitReason = 'Stop' | 'Trailing stop' | 'Breakeven stop' | 'Target' | 'Exit rule' | 'Reversed' | 'Time limit' | 'Still open at the end' | 'Account wiped out' | 'End of day' | 'Limit stop' | 'Payout';
 
 export interface TradeRow {
   n: number;
@@ -100,6 +100,7 @@ const REASON: Record<number, ExitReason> = {
   [EXIT_REASON.wipedOut]: 'Account wiped out',
   [EXIT_REASON.dayEnd]: 'End of day',
   [EXIT_REASON.protect]: 'Limit stop',
+  [EXIT_REASON.payout]: 'Payout',
 };
 
 /** Calendar-month returns (UTC, by candle open time) from an equity curve that starts at `capital`. */

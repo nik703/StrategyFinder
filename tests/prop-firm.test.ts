@@ -7,7 +7,7 @@ import { runAccount, type AccountAsset } from '../src/engine/account';
 import { EXIT_REASON } from '../src/engine/backtester';
 import { IndicatorCache } from '../src/engine/indicators';
 import { accountEnd, compareRisks, propOutlook, survival, type AccountCurve } from '../src/engine/propFirm';
-import type { PropRules } from '../src/engine/propLimits';
+import { payoutFrom, type PayoutRule, type PropRules } from '../src/engine/propLimits';
 import { checkStrategy, propFirmStrategy } from '../src/engine/ruleCatalog';
 import { strategyToPine } from '../src/engine/strategyPine';
 import { breakoutTurbo, defaultSetup, resolveSetup, settingsFor } from '../src/lib/backtestSetup';
@@ -15,7 +15,7 @@ import type { Strategy } from '../src/types/strategy';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
-const RULES: PropRules = { dailyPct: 5, maxPct: 10, maxFrom: 'start', targets: [], closeDaily: false, protect: false };
+const RULES: PropRules = { dailyPct: 5, maxPct: 10, maxFrom: 'start', targets: [], payout: null, closeDaily: false, protect: false };
 /** Six-hour candles from midnight, as [close, low] values of a 100 account. */
 const curve = (points: [close: number, low: number][], step = 6 * HOUR): AccountCurve => ({
   time: Float64Array.from(points, (_, i) => i * step),
@@ -61,6 +61,33 @@ describe('the profit target', () => {
   it('counts a limit reached before the target, or inside the same candle, as a breach', () => {
     expect(accountEnd(curve([[96, 94], [109, 96]]), 100, RULES, 8)).toMatchObject({ index: 0, by: 'daily' });
     expect(accountEnd(curve([[109, 95]]), 100, RULES, 8)).toMatchObject({ index: 0, by: 'daily' });
+  });
+});
+
+describe('payouts', () => {
+  const fixed: PropRules = { ...RULES, dailyPct: 3, maxPct: 3 };
+  const points: [number, number][] = [[104, 100], [100, 100], [98.2, 98.2]];
+  const paid = { ...curve(points), payouts: [{ index: 0, time: 0, amount: 4 }] };
+
+  it('move that day\'s limit down with the balance, and leave the fixed max limit alone', () => {
+    // Without a payout 100.88 is the floor on day two; the payout on day one leaves 100 and a floor of 97.
+    expect(accountEnd(curve(points, DAY), 100, fixed)).toMatchObject({ index: 1, by: 'daily' });
+    expect(accountEnd({ ...curve(points, DAY), payouts: paid.payouts }, 100, fixed)).toBeNull();
+    // On the same day: the limit was 97 and moves to 93, so the max limit of 97 comes first.
+    expect(accountEnd({ ...curve([[104, 100], [97, 97]]), payouts: paid.payouts }, 100, fixed)).toMatchObject({ index: 1, by: 'max', level: 97 });
+    // The next day starts from the balance after the payout.
+    const later: [number, number][] = [[110, 100], [106, 106], [103, 102.83], [103, 102.82]];
+    expect(accountEnd({ ...curve(later, DAY), payouts: [{ index: 0, time: 0, amount: 4 }] }, 100, { ...fixed, maxPct: 10 })).toBeNull();
+    expect(accountEnd({ ...curve([[110, 100], [106, 102.82]], DAY), payouts: [{ index: 0, time: 0, amount: 4 }] }, 100, { ...fixed, maxPct: 10 })).toMatchObject({ by: 'daily', level: 102.82 });
+  });
+
+  it('need at least $50 after the split and never take more than the profit', () => {
+    const rule: PayoutRule = { trigger: 1, amount: null, sharePct: 80, closeTrades: false };
+    expect(payoutFrom(62.49, rule)).toBe(0);
+    expect(payoutFrom(62.5, rule)).toBe(62.5);
+    expect(payoutFrom(900, { ...rule, amount: 300 })).toBe(300);
+    expect(payoutFrom(200, { ...rule, amount: 300 })).toBe(200);
+    expect(payoutFrom(-5, rule)).toBe(0);
   });
 });
 
@@ -221,6 +248,45 @@ describe('a prop firm setup', () => {
     expect(outlook).toMatchObject({ steps: [], challenge: [] });
     expect(outlook.funded?.start).toBe(Math.floor(options.start / DAY) * DAY);
     expect(outlook.fundedRates).toEqual(survival([btc], strategy, options, RULES, [90]));
+  });
+
+  for (const closeTrades of [false, true]) {
+    it(`takes payouts from the balance and keeps count of them (${closeTrades ? 'closing trades' : 'waiting until flat'})`, () => {
+      const payout: PayoutRule = { trigger: 200, amount: null, sharePct: 80, closeTrades };
+      // A made-up market on which this strategy makes a profit.
+      const coin = market('LTC-USD');
+      const run = runAccount([coin], strategy, { ...options, payout });
+      expect(run.payouts.length).toBeGreaterThan(2);
+      expect(run.trades.some(({ reason }) => reason === EXIT_REASON.payout)).toBe(closeTrades);
+      for (const { index, amount, time } of run.payouts) {
+        // All profit: the account is back at its starting size, and no trade is open.
+        expect(run.equity[index] - amount).toBeCloseTo(setup.capital, 6);
+        expect(run.trades.some((trade) => coin.ind.data.t[trade.entryBar] <= time && coin.ind.data.t[trade.exitBar] > time)).toBe(false);
+      }
+      const total = run.trades.reduce((sum, trade) => sum + trade.pnl, 0);
+      const out = run.payouts.reduce((sum, { amount }) => sum + amount, 0);
+      const last = run.payouts.at(-1)!;
+      const end = run.equity.at(-1)! - (last.index === run.equity.length - 1 ? last.amount : 0);
+      expect(end + out).toBeCloseTo(setup.capital + total, 6);
+      const fixed = runAccount([coin], strategy, { ...options, payout: { ...payout, amount: 100 } });
+      expect(new Set(fixed.payouts.map(({ amount }) => amount))).toEqual(new Set([100]));
+    });
+  }
+
+  it('pays out in the funded account only, and only with a fixed max limit', () => {
+    const payout: PayoutRule = { trigger: 100, amount: null, sharePct: 80, closeTrades: true };
+    const rules: PropRules = { ...RULES, targets: [2], payout };
+    const risky = market('BTC-USD', 2);
+    const outlook = propOutlook([risky], strategy, options, rules, [90], [90]);
+    expect(outlook.challenge).toEqual(propOutlook([risky], strategy, options, { ...rules, payout: null }, [90], [90]).challenge);
+    expect(outlook.steps.every(({ payouts }) => payouts.length === 0)).toBe(true);
+    const cash = outlook.fundedRates[0].payout!;
+    expect(cash.paidPct).toBeGreaterThan(0);
+    expect(cash.averageCash).toBeGreaterThan(0);
+    expect(propOutlook([risky], strategy, options, { ...rules, maxFrom: 'dayEnd' }, [90], [90]).fundedRates[0].payout).toBeNull();
+    const tooSmall = { ...setup, prop: { ...rules, payout: { ...payout, trigger: 62 } } };
+    expect(resolveSetup(tooSmall, now).ok).toBe(false);
+    expect(resolveSetup({ ...tooSmall, prop: { ...rules, payout: { ...payout, trigger: 62.5 } } }, now).ok).toBe(true);
   });
 
   it('counts protected accounts that can no longer trade as out of room, not as still trading', () => {

@@ -20,7 +20,7 @@ export interface AccountEnd {
   level: number;
 }
 
-export type AccountCurve = Pick<AccountRun, 'time' | 'equity' | 'equityLow'>;
+export type AccountCurve = Pick<AccountRun, 'time' | 'equity' | 'equityLow'> & Partial<Pick<AccountRun, 'payouts'>>;
 
 const DAY_MS = 86_400_000;
 
@@ -29,10 +29,11 @@ const DAY_MS = 86_400_000;
  * curve. The target counts at the close of a candle, open trades included; a limit reached inside
  * the same candle comes first.
  */
-export function accountEnd({ time, equity, equityLow }: AccountCurve, capital: number, rules: PropRules, targetPct = 0): AccountEnd | null {
+export function accountEnd({ time, equity, equityLow, payouts = [] }: AccountCurve, capital: number, rules: PropRules, targetPct = 0): AccountEnd | null {
   const limits = new LimitTracker(rules, capital);
   const target = targetPct > 0 ? capital * (1 + targetPct / 100) : Infinity;
   const tolerance = 1e-9 * capital;
+  let paid = 0;
   for (let i = 0; i < time.length; i++) {
     limits.open(time[i]);
     const { dailyFloor, maxFloor } = limits;
@@ -41,6 +42,7 @@ export function accountEnd({ time, equity, equityLow }: AccountCurve, capital: n
     if (equityLow[i] <= floor + tolerance) return { index: i, time: time[i], by: dailyFloor > maxFloor ? 'daily' : 'max', value: equityLow[i], level: floor };
     if (equity[i] >= target - tolerance) return { index: i, time: time[i], by: 'target', value: equity[i], level: target };
     limits.close(equity[i]);
+    if (payouts[paid]?.index === i) limits.withdraw(payouts[paid++].amount);
   }
   return null;
 }
@@ -54,6 +56,8 @@ export interface Stage {
   stuckAt: number | null;
   /** Result when it ended, or at the last candle, in percent. */
   returnPct: number;
+  /** Money taken out while it lasted, before the split. */
+  payouts: { time: number; amount: number; balance: number }[];
 }
 
 export interface SurvivalRate {
@@ -72,6 +76,8 @@ export interface SurvivalRate {
   passDays: number | null;
   /** Without a target: middle result of the accounts that were not breached, in percent (null = none). */
   medianReturn: number | null;
+  /** With a payout rule: share of the accounts that got a payout, and the trader's part per account, breached ones included (null = no rule). */
+  payout: { paidPct: number; medianCash: number; averageCash: number } | null;
 }
 
 const median = (values: number[]): number | null => (values.length > 0 ? values.sort((a, b) => a - b)[Math.floor(values.length / 2)] : null);
@@ -86,6 +92,8 @@ const MAX_CHALLENGE_DAYS = 365;
 class AccountOpener {
   readonly first: number;
   readonly last: number;
+  /** The trader's part of payouts, or null when the funded account pays nothing out. */
+  readonly sharePct: number | null;
   private readonly signals: MarketSignals[];
   /** Many accounts pass on the same day and go on alike. */
   private readonly known = new Map<string, Stage | null>();
@@ -96,6 +104,7 @@ class AccountOpener {
     private readonly options: AccountOptions,
     private readonly rules: PropRules,
   ) {
+    this.sharePct = rules.maxFrom === 'start' && rules.payout ? rules.payout.sharePct : null;
     this.signals = prepareSignals(assets, strategy, options.end);
     // Real first and last candle of the test.
     const ranges = assets.map(({ ind }) => ({ t: ind.data.t, range: barRange(ind.data.t, options.start, options.end) })).filter(({ range: [from, to] }) => to > from);
@@ -117,11 +126,14 @@ class AccountOpener {
     if (known !== undefined) return known;
     const { assets, strategy, options, rules, signals } = this;
     const capital = assets[0].settings.initialCapital;
-    const run = runPortfolio(assets, strategy, { ...options, start: Math.max(day * DAY_MS, options.start), end: Math.min(endDay * DAY_MS, options.end), levels: false }, signals);
+    // Only a funded account pays out. How payouts move a trailing limit differs per firm, so that is left out.
+    const payout = targetPct === 0 && rules.maxFrom === 'start' ? rules.payout : null;
+    const run = runPortfolio(assets, strategy, { ...options, payout, start: Math.max(day * DAY_MS, options.start), end: Math.min(endDay * DAY_MS, options.end), levels: false }, signals);
     let stage: Stage | null = null;
     if (run.time.length > 0) {
       const end = accountEnd(run, capital, rules, targetPct);
-      stage = { start: day * DAY_MS, end, stuckAt: end === null ? run.frozenAt : null, returnPct: ((end?.value ?? run.equity[run.equity.length - 1]) / capital - 1) * 100 };
+      const payouts = run.payouts.filter(({ index }) => end === null || index < end.index).map(({ index, time, amount }) => ({ time, amount, balance: run.equity[index] - amount }));
+      stage = { start: day * DAY_MS, end, stuckAt: end === null ? run.frozenAt : null, returnPct: ((end?.value ?? run.equity[run.equity.length - 1]) / capital - 1) * 100, payouts };
     }
     this.known.set(key, stage);
     return stage;
@@ -144,10 +156,14 @@ class AccountOpener {
 
 const shareOf = (count: number, total: number): number => (total > 0 ? (count / total) * 100 : 0);
 
+/** The trader's part of the payouts, in dollars. */
+export const cashOut = (payouts: Stage['payouts'], sharePct: number): number => payouts.reduce((sum, { amount }) => sum + (amount * sharePct) / 100, 0);
+
 /** Count what happened to accounts. Each entry is the steps one account went through, never empty. */
-function countAccounts(days: number, accounts: { steps: Stage[]; passDays: number | null }[], targets: readonly number[]): SurvivalRate {
+function countAccounts(days: number, accounts: { steps: Stage[]; passDays: number | null }[], targets: readonly number[], sharePct: number | null): SurvivalRate {
   const lasts = accounts.map(({ steps }) => steps[steps.length - 1]);
   const share = (test: (stage: Stage) => boolean): number => shareOf(lasts.filter(test).length, lasts.length);
+  const cash = lasts.map(({ payouts }) => cashOut(payouts, sharePct ?? 0));
   return {
     days,
     starts: accounts.length,
@@ -161,6 +177,7 @@ function countAccounts(days: number, accounts: { steps: Stage[]; passDays: numbe
     stuckPct: share(({ stuckAt }) => stuckAt !== null),
     passDays: median(accounts.flatMap(({ passDays }) => (passDays === null ? [] : [passDays]))),
     medianReturn: targets.length > 0 ? null : median(lasts.filter(({ end }) => end === null).map(({ returnPct }) => returnPct)),
+    payout: sharePct === null || lasts.length === 0 ? null : { paidPct: share(({ payouts }) => payouts.length > 0), medianCash: median(cash) ?? 0, averageCash: cash.reduce((sum, value) => sum + value, 0) / cash.length },
   };
 }
 
@@ -173,6 +190,7 @@ const countFunded = (opener: AccountOpener, startDays: number[], days: number): 
       return stage ? [{ steps: [stage], passDays: null }] : [];
     }),
     [],
+    opener.sharePct,
   );
 
 function countChallenges(opener: AccountOpener, days: number, targets: readonly number[]): SurvivalRate {
@@ -181,7 +199,7 @@ function countChallenges(opener: AccountOpener, days: number, targets: readonly 
     const { steps, passedOn } = opener.challenge(day, day + days);
     return steps.length > 0 ? [{ steps, passDays: passedOn === null ? null : passedOn - day }] : [];
   });
-  return countAccounts(days, accounts, targets);
+  return countAccounts(days, accounts, targets, null);
 }
 
 /** Open new accounts across the test and trade them for each of `horizons` days: the whole challenge, or the funded account if there is none. */

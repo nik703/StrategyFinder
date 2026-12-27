@@ -18,10 +18,36 @@ export interface PropRules {
    * funded account after them are new accounts with the same limits. Empty = funded from the start.
    */
   targets: number[];
+  /** When the funded account pays out (null = never). Only followed with `maxFrom: 'start'`. */
+  payout: PayoutRule | null;
   /** Close every position at the last price before 00:00 UTC. */
   closeDaily: boolean;
   /** Keep the stops of all open positions together above the limits, and size new ones to fit. */
   protect: boolean;
+}
+
+/** Smallest payout, in dollars after the split. */
+export const MIN_PAYOUT = 50;
+
+/**
+ * A payout is requested at the close of a candle. It leaves the account at once, needs every trade to be
+ * closed, and never takes more than the profit above the account size.
+ */
+export interface PayoutRule {
+  /** Request as soon as the profit reaches this many dollars. */
+  trigger: number;
+  /** Dollars to take from the account (null = the whole profit). */
+  amount: number | null;
+  /** The trader's part of it, in percent. */
+  sharePct: number;
+  /** Close open trades to request it. Otherwise the request waits until no trade is open. */
+  closeTrades: boolean;
+}
+
+/** Dollars that `profit` lets the rule take from the account now (0 = too little for a payout). */
+export function payoutFrom(profit: number, { amount, sharePct }: PayoutRule): number {
+  const gross = Math.min(profit, amount ?? Infinity);
+  return gross > 0 && (gross * sharePct) / 100 >= MIN_PAYOUT ? gross : 0;
 }
 
 const DAY_MS = 86_400_000;
@@ -63,9 +89,10 @@ export class LimitTracker {
     if (this.rules.maxFrom === 'peak') this.raise();
   }
 
-  /** Account value the daily limit is measured from today. */
-  get dayStart(): number {
-    return this.dailyFloor / (1 - this.rules.dailyPct / 100);
+  /** A payout leaves the account: today's limit moves down with it, a fixed max limit stays. */
+  withdraw(amount: number): void {
+    this.value -= amount;
+    this.dailyFloor -= amount;
   }
 
   private raise(): void {

@@ -8,7 +8,7 @@ import type { BacktestSettings, PerformanceMetrics } from '../types/trading';
 import { BacktestWorkspace, barsPerYear, benchmarkEquity, runStrategy, segmentMetrics } from './backtester';
 import type { IndicatorCache } from './indicators';
 import { runPortfolio } from './portfolio';
-import type { PropRules } from './propLimits';
+import type { PayoutRule, PropRules } from './propLimits';
 
 /** One market the strategy trades. Capital and sizing are the same in every asset's settings; costs may differ. */
 export interface AccountAsset {
@@ -26,6 +26,8 @@ export interface AccountOptions {
   maxPositions: number;
   /** Prop firm account: its `closeDaily` and `protect` settings change how it trades. A breach does not end the run. */
   prop?: PropRules | null;
+  /** Take payouts from the account by this rule (a funded prop firm account). */
+  payout?: PayoutRule | null;
   /** Also return the stop and target in force during every candle (for the price chart). */
   levels?: boolean;
 }
@@ -68,6 +70,8 @@ export interface AccountRun {
   trades: AccountTrade[];
   /** Per asset, over its own candles (NaN while flat or without a level); null unless asked for. */
   levels: { stop: Float64Array; target: Float64Array }[] | null;
+  /** Money taken out at the close of candle `index`, after that candle's `equity` was noted. */
+  payouts: { index: number; time: number; amount: number }[];
   /** Since when a protected account has had too little left above its max limit to open a trade (null = it can trade). */
   frozenAt: number | null;
 }
@@ -91,7 +95,7 @@ export function barRange(t: Float64Array, start: number, end: number): [from: nu
 const level = (value: number): number | null => (Number.isFinite(value) ? value : null);
 
 export function runAccount(assets: readonly AccountAsset[], strategy: Strategy, options: AccountOptions): AccountRun {
-  if (assets.length !== 1 || options.prop?.closeDaily || options.prop?.protect) return runPortfolio(assets, strategy, options);
+  if (assets.length !== 1 || options.prop?.closeDaily || options.prop?.protect || options.payout) return runPortfolio(assets, strategy, options);
   const { ind, settings } = assets[0];
   const { t } = ind.data;
   const [from, to] = barRange(t, options.start, options.end);
@@ -138,6 +142,7 @@ export function runAccount(assets: readonly AccountAsset[], strategy: Strategy, 
     inMarket: ws.inMarket.slice(from, to),
     trades,
     levels,
+    payouts: [],
     frozenAt: null,
   };
 }

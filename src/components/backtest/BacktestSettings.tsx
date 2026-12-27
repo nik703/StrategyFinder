@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { TICKER_PATTERN } from '@/data/candles';
-import type { PropRules } from '@/engine/propLimits';
+import { MIN_PAYOUT, type PayoutRule, type PropRules } from '@/engine/propLimits';
 import { propFirmStrategy } from '@/engine/ruleCatalog';
 import { breakoutTurbo, DEFAULT_PROP, MAX_SYMBOLS, presetStart, toDay, type BacktestSetup, type SizingMode } from '@/lib/backtestSetup';
 import { fmtUsd } from '@/lib/format';
@@ -38,6 +38,13 @@ const MAX_LOSS_OPTIONS: ChoiceOption<PropRules['maxFrom']>[] = [
   { value: 'dayEnd', label: 'End-of-day trailing' },
   { value: 'peak', label: 'Live trailing' },
 ];
+type PayoutChoice = 'none' | 'all' | 'fixed';
+const PAYOUT_OPTIONS: ChoiceOption<PayoutChoice>[] = [
+  { value: 'none', label: 'No payouts' },
+  { value: 'all', label: 'All profit' },
+  { value: 'fixed', label: 'Fixed amount' },
+];
+const DEFAULT_PAYOUT: PayoutRule = { trigger: 1000, amount: null, sharePct: 80, closeTrades: false };
 const MAX_LOSS_TEXT: Record<PropRules['maxFrom'], string> = {
   start: 'counted from the account size',
   dayEnd: 'counted from the highest account value at any 00:00 UTC',
@@ -65,10 +72,15 @@ export default function BacktestSettings({ setup, onChange, disabled }: Backtest
   const propId = useId();
   const closeId = useId();
   const protectId = useId();
+  const closeForPayoutId = useId();
   const [costsOpen, setCostsOpen] = useState(false);
   const [several, setSeveral] = useState(setup.symbols.length > 1);
   const [draft, setDraft] = useState('');
   const { symbols, prop } = setup;
+  const payout = prop?.payout ?? null;
+  const setPayout = (patch: Partial<PayoutRule> | null): void => {
+    if (prop) onChange({ prop: { ...prop, payout: patch && { ...(payout ?? DEFAULT_PAYOUT), ...patch } } });
+  };
   const shorts = setup.strategy.short !== null;
   const now = Date.now();
   const add = (ticker: string): void => {
@@ -217,6 +229,33 @@ export default function BacktestSettings({ setup, onChange, disabled }: Backtest
                 Breakout Turbo 25K
               </Button>
             </div>
+            {prop.maxFrom === 'start' ? (
+              <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+                <SelectField
+                  label="Payouts when funded"
+                  value={payout === null ? 'none' : payout.amount === null ? 'all' : 'fixed'}
+                  options={PAYOUT_OPTIONS}
+                  onChange={(choice) => setPayout(choice === 'none' ? null : { amount: choice === 'all' ? null : (payout?.trigger ?? DEFAULT_PAYOUT.trigger) / 2 })}
+                  disabled={disabled}
+                  triggerClassName="min-w-[150px]"
+                />
+                {payout && (
+                  <>
+                    <NumberField label="Request at profit" prefix="$" value={payout.trigger} min={1} max={1_000_000_000} step={50} onChange={(trigger) => setPayout({ trigger })} disabled={disabled} className="w-[150px]" />
+                    {payout.amount !== null && <NumberField label="Take out" prefix="$" value={payout.amount} min={1} max={1_000_000_000} step={50} onChange={(amount) => setPayout({ amount })} disabled={disabled} className="w-[130px]" />}
+                    <NumberField label="Your share" suffix="%" value={payout.sharePct} min={1} max={100} step={5} onChange={(sharePct) => setPayout({ sharePct })} disabled={disabled} className="w-[130px]" />
+                    <div className="flex h-9 items-center gap-2">
+                      <Switch id={closeForPayoutId} checked={payout.closeTrades} disabled={disabled} onCheckedChange={(closeTrades) => setPayout({ closeTrades })} />
+                      <Label htmlFor={closeForPayoutId} className="text-sm font-normal text-secondary-foreground">
+                        Close open trades to request it
+                      </Label>
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">Payouts are only calculated with a fixed max drawdown.</p>
+            )}
             <div className="flex flex-wrap gap-x-6 gap-y-3">
               <div className="flex items-center gap-2">
                 <Switch id={closeId} checked={prop.closeDaily} disabled={disabled} onCheckedChange={(closeDaily) => onChange({ prop: { ...prop, closeDaily } })} />
@@ -234,6 +273,7 @@ export default function BacktestSettings({ setup, onChange, disabled }: Backtest
             <p className="text-sm text-muted-foreground">
               Reaching a limit is a breach, open trades included. You may lose {fmtUsd((setup.capital * prop.maxPct) / 100)} in total, {MAX_LOSS_TEXT[prop.maxFrom]}. The daily limit restarts at 00:00 UTC from the account value at that moment.
               {prop.targets.length > 0 ? ` ${prop.targets.length > 1 ? 'A step' : 'The account'} passes when a candle closes with ${prop.targets.map((target) => fmtUsd((setup.capital * target) / 100)).join(', then ')} profit, open trades included. ${prop.targets.length > 1 ? 'Each step and the funded account start' : 'The funded account starts'} at the next 00:00 UTC with a full balance and the same limits.` : ' The account is funded from the first day, so there is no profit target.'}
+              {payout && prop.maxFrom === 'start' && ` A payout leaves your balance at once and must give you at least $${MIN_PAYOUT} after the split. The max drawdown limit stays where it is, and that day's limit moves down by the same amount. Profit you leave in is extra room above the max limit. ${payout.closeTrades ? 'Open trades are closed to request it.' : 'The request waits until no trade is open.'}`}
               {prop.protect && ' Stops are set at each candle so that all of them together end 0.5% of the account size above the nearest limit; only a price gap can go past that. An account with too little room left stops trading.'} The starter strategy replaces your rules and sets 4-hour candles and 1% risk per trade. Breakout Turbo 25K fills in the limits of that account, four coins, and the strategy that passed it most often in tests, at 0.5% risk.
             </p>
           </>

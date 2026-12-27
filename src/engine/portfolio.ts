@@ -18,6 +18,8 @@
  * account's limits, and an entry is sized to fit in there as well. `closeDaily`: positions that survive
  * the last candle of a UTC day are closed at its close.
  *
+ * With a `payout` rule money leaves the account after the mark at the close, once no trade is open.
+ *
  * A market whose data ends early holds its position (and its slot) at the last close until the end of the test.
  */
 
@@ -26,7 +28,7 @@ import type { BacktestSettings } from '../types/trading';
 import { barRange, type AccountAsset, type AccountOptions, type AccountRun, type AccountTrade } from './account';
 import { BacktestWorkspace, EXIT_REASON, fillSlippage, planStrategy } from './backtester';
 import type { IndicatorCache } from './indicators';
-import { dayOf, LimitTracker } from './propLimits';
+import { dayOf, LimitTracker, payoutFrom } from './propLimits';
 
 /** An entry is skipped when less than this part of its full share of the account is still free. */
 const MIN_ROOM = 0.01;
@@ -200,6 +202,8 @@ export function runPortfolio(assets: readonly AccountAsset[], strategy: Strategy
   const prop = options.prop ?? null;
   const limits = prop?.protect ? new LimitTracker(prop, initialCapital) : null;
   let frozenAt: number | null = null;
+  const payout = options.payout ?? null;
+  const payouts: AccountRun['payouts'] = [];
 
   /** Account value without the results of the open positions. */
   let settled = initialCapital;
@@ -440,11 +444,26 @@ export function runPortfolio(assets: readonly AccountAsset[], strategy: Strategy
       settled = 0;
       value = 0;
     }
+    if (payout?.closeTrades && positions > 0 && value - initialCapital >= payout.trigger && markets.every((m) => m.pos === 0 || m.open)) {
+      // Market orders at the close: those candles have closed, so their own ATR is known.
+      for (const m of markets) if (m.pos !== 0) close(m, m.bar - 1, exitFill(m, m.bar, m.mark), EXIT_REASON.payout);
+      value = settled;
+    }
     limits?.close(value);
     time[n] = now;
     equity[n] = value;
     equityLow[n] = Math.min(Math.max(0, low), value);
     inMarket[n] = positions > 0 ? 1 : 0;
+    if (payout && positions === 0) {
+      // Closing trades for a payout costs a little, so then the profit may end just below the trigger.
+      const requested = settled - initialCapital >= payout.trigger || (trades.length > closedBefore && trades[trades.length - 1].reason === EXIT_REASON.payout);
+      const amount = requested ? payoutFrom(settled - initialCapital, payout) : 0;
+      if (amount > 0) {
+        settled -= amount;
+        limits?.withdraw(amount);
+        payouts.push({ index: n, time: now, amount });
+      }
+    }
     n++;
   }
 
@@ -469,6 +488,7 @@ export function runPortfolio(assets: readonly AccountAsset[], strategy: Strategy
     inMarket: inMarket.slice(0, n),
     trades,
     levels,
+    payouts,
     frozenAt,
   };
 }
