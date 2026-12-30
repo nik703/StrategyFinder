@@ -20,7 +20,9 @@ import { LineKey } from '@/components/common';
 import type { ReportAsset, TradeRow } from '@/lib/backtestReport';
 import { fmtDate, fmtDateTime, fmtPct, fmtPrice } from '@/lib/format';
 import { canvasColor } from '@/lib/theme';
+import { addChartGestures, fitPrices } from './chartGestures';
 import { chartOptions, toChartTime } from './chartTheme';
+import FitPriceButton from './FitPriceButton';
 
 /** Candles shown when the chart opens. */
 const INITIAL_BARS = 160;
@@ -39,6 +41,7 @@ export default function PriceChart({ asset, trades, focus, intraday }: { asset: 
   const chartRef = useRef<IChartApi | null>(null);
   const { data } = asset;
   const [hovered, setHovered] = useState<number | null>(null);
+  const [manualPrice, setManualPrice] = useState(false);
 
   useEffect(() => {
     if (!container.current) return;
@@ -118,48 +121,65 @@ export default function PriceChart({ asset, trades, focus, intraday }: { asset: 
         markers.setMarkers(buildMarkers(labelled));
       }
     });
-    chart.subscribeCrosshairMove((event) => setHovered(event.logical !== undefined && event.logical >= 0 && event.logical < n ? event.logical : null));
+    const hover = (index: number | null | undefined): void => setHovered(index != null && index >= 0 && index < n ? index : null);
+    chart.subscribeCrosshairMove((event) => hover(event.logical));
+    const removeGestures = addChartGestures(chart, container.current, { series: [candles], panPrice: true, onHover: hover, onManualPrice: setManualPrice });
     chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - INITIAL_BARS), to: n + 3 });
     return () => {
       chartRef.current = null;
+      removeGestures();
       chart.remove();
       setHovered(null);
+      setManualPrice(false);
     };
   }, [asset, trades, data, intraday]);
 
   useEffect(() => {
     // A trade of another market: the page is about to switch to that market's chart.
     if (!focus || !chartRef.current || !trades.includes(focus.trade)) return;
+    fitPrices(chartRef.current);
+    setManualPrice(false);
     const margin = Math.max(20, focus.trade.bars);
     chartRef.current.timeScale().setVisibleLogicalRange({ from: focus.trade.entryBar - margin, to: focus.trade.exitBar + margin });
     container.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, [focus, trades]);
 
+  const fit = (): void => {
+    if (chartRef.current) fitPrices(chartRef.current);
+    setManualPrice(false);
+  };
+  const hasStops = trades.some((trade) => trade.stop !== null);
+  const hasTargets = trades.some((trade) => trade.target !== null);
   const bar = Math.min(hovered ?? data.t.length - 1, data.t.length - 1);
   return (
     <div className="space-y-2">
-      <div className="num flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-        <span className="text-secondary-foreground">{intraday ? fmtDateTime(data.t[bar]) : fmtDate(data.t[bar])}</span>
+      <div className="num grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs text-muted-foreground sm:flex sm:flex-wrap">
+        <span className="col-span-2 text-secondary-foreground">{intraday ? fmtDateTime(data.t[bar]) : fmtDate(data.t[bar])}</span>
         <span>Open {fmtPrice(data.o[bar])}</span>
         <span>High {fmtPrice(data.h[bar])}</span>
         <span>Low {fmtPrice(data.l[bar])}</span>
         <span>Close {fmtPrice(data.c[bar])}</span>
-        {Number.isFinite(asset.stops[bar]) && <span>Stop {fmtPrice(asset.stops[bar])}</span>}
-        {Number.isFinite(asset.targets[bar]) && <span>Target {fmtPrice(asset.targets[bar])}</span>}
+        {/* Always there and equally wide, or a wrapping line would move the chart under the finger on the crosshair. */}
+        {hasStops && <span className="sm:min-w-28">Stop {Number.isFinite(asset.stops[bar]) ? fmtPrice(asset.stops[bar]) : '–'}</span>}
+        {hasTargets && <span className="sm:min-w-28">Target {Number.isFinite(asset.targets[bar]) ? fmtPrice(asset.targets[bar]) : '–'}</span>}
       </div>
-      <div ref={container} role="img" aria-label={`Candlestick chart with ${trades.length} trades. Every trade is listed in the trade list.`} className="h-[380px] w-full sm:h-[460px]" />
+      <div className="relative">
+        <div ref={container} role="img" aria-label={`Candlestick chart with ${trades.length} trades. Every trade is listed in the trade list.`} className="h-[380px] max-h-[70svh] w-full sm:h-[460px]" />
+        {manualPrice && <FitPriceButton onClick={fit} />}
+      </div>
+      <p className="text-xs text-muted-foreground">Drag to move the chart, or drag the prices on the right to stretch it. Tap, then drag, to read the time and price.</p>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-secondary-foreground">
         {asset.overlays.map((overlay, index) => (
           <span key={overlay.label} className="inline-flex items-center gap-1.5">
             <LineKey color={`var(--${OVERLAY_TOKENS[index % OVERLAY_TOKENS.length]})`} /> {overlay.label}
           </span>
         ))}
-        {trades.some((trade) => trade.stop !== null) && (
+        {hasStops && (
           <span className="inline-flex items-center gap-1.5">
             <LineKey color="var(--down)" dashed /> Stop
           </span>
         )}
-        {trades.some((trade) => trade.target !== null) && (
+        {hasTargets && (
           <span className="inline-flex items-center gap-1.5">
             <LineKey color="var(--up)" dashed /> Target
           </span>

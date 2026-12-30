@@ -7,7 +7,7 @@ export const toChartTime = (ms: number): UTCTimestamp => Math.floor(ms / 1000) a
 
 export function chartOptions(intraday: boolean): DeepPartial<ChartOptions> {
   const grid = canvasColor('border', '#1f2940', 0.5);
-  const crosshair = { color: canvasColor('muted-foreground', '#7f8aa5', 0.6), labelBackgroundColor: canvasColor('input', '#2c3856'), style: LineStyle.Solid, width: 1 as const };
+  const crosshair = { color: canvasColor('muted-foreground', '#7f8aa5', 0.6), labelBackgroundColor: canvasColor('input', '#2c3856'), style: LineStyle.Dashed, width: 1 as const };
   return {
     autoSize: true,
     layout: {
@@ -20,8 +20,8 @@ export function chartOptions(intraday: boolean): DeepPartial<ChartOptions> {
     grid: { vertLines: { visible: false }, horzLines: { color: grid } },
     crosshair: { mode: CrosshairMode.Normal, vertLine: crosshair, horzLine: crosshair },
     rightPriceScale: { borderVisible: false },
-    timeScale: { borderColor: canvasColor('border', '#1f2940'), timeVisible: intraday, secondsVisible: false, minBarSpacing: 0.01 },
-    // A page scroll with the mouse wheel or a finger must not get stuck on the chart.
+    timeScale: { borderColor: canvasColor('border', '#1f2940'), timeVisible: intraday, secondsVisible: false, minBarSpacing: 0.01, lockVisibleTimeRangeOnResize: true },
+    // A page scroll must not get stuck on the chart. `addChartGestures` allows vertical drags where they do something.
     handleScroll: { vertTouchDrag: false },
   };
 }

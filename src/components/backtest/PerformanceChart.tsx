@@ -1,11 +1,13 @@
 /** Equity against Buy & Hold, with the strategy's drawdown underneath on the same time axis. */
 
-import { BaselineSeries, createChart, LineSeries, PriceScaleMode, type IChartApi } from 'lightweight-charts';
+import { BaselineSeries, createChart, LineSeries, PriceScaleMode, type IChartApi, type ISeriesApi, type SeriesType } from 'lightweight-charts';
 import { useEffect, useRef, useState } from 'react';
 import { LineKey, Segmented } from '@/components/common';
 import { fmtDate, fmtDateTime, fmtPct, fmtUsd, fmtUsdCompact } from '@/lib/format';
 import { canvasColor } from '@/lib/theme';
+import { addChartGestures, fitPrices } from './chartGestures';
 import { chartOptions, toChartTime } from './chartTheme';
+import FitPriceButton from './FitPriceButton';
 
 type Scale = 'linear' | 'log';
 
@@ -23,6 +25,7 @@ export default function PerformanceChart({ report, intraday }: { report: Perform
   const chartRef = useRef<IChartApi | null>(null);
   const [scale, setScale] = useState<Scale>('linear');
   const [hovered, setHovered] = useState<number | null>(null);
+  const [manualPrice, setManualPrice] = useState(false);
   const n = report.time.length;
 
   useEffect(() => {
@@ -35,40 +38,54 @@ export default function PerformanceChart({ report, intraday }: { report: Perform
     const quiet = { priceLineVisible: false, lastValueVisible: false, lineWidth: 2 as const };
 
     chart.addSeries(LineSeries, { ...quiet, color: canvasColor('bench', '#d95926'), priceFormat: money }).setData(points(report.benchmarkEquity));
-    chart.addSeries(LineSeries, { ...quiet, color: canvasColor('chart-1', '#3987e5'), priceFormat: money }).setData(points(report.equity));
+    const equity = chart.addSeries(LineSeries, { ...quiet, color: canvasColor('chart-1', '#3987e5'), priceFormat: money });
+    equity.setData(points(report.equity));
+    const series: ISeriesApi<SeriesType>[] = [equity];
     if (report.drawdown) {
-      chart
-        .addSeries(
-          BaselineSeries,
-          {
-            ...quiet,
-            baseValue: { type: 'price', price: 0 },
-            topLineColor: canvasColor('down', '#fb7185'),
-            bottomLineColor: canvasColor('down', '#fb7185'),
-            bottomFillColor1: canvasColor('down', '#fb7185', 0.25),
-            bottomFillColor2: canvasColor('down', '#fb7185', 0.25),
-            priceFormat: { type: 'custom', formatter: (value: number) => fmtPct(value), minMove: 0.01 },
-          },
-          1,
-        )
-        .setData(points(report.drawdown));
+      const drawdown = chart.addSeries(
+        BaselineSeries,
+        {
+          ...quiet,
+          baseValue: { type: 'price', price: 0 },
+          topLineColor: canvasColor('down', '#fb7185'),
+          bottomLineColor: canvasColor('down', '#fb7185'),
+          bottomFillColor1: canvasColor('down', '#fb7185', 0.25),
+          bottomFillColor2: canvasColor('down', '#fb7185', 0.25),
+          priceFormat: { type: 'custom', formatter: (value: number) => fmtPct(value), minMove: 0.01 },
+        },
+        1,
+      );
+      drawdown.setData(points(report.drawdown));
+      series.push(drawdown);
       const [top, bottom] = chart.panes();
       top.setStretchFactor(7);
       bottom.setStretchFactor(3);
     }
-    chart.subscribeCrosshairMove((event) => setHovered(event.logical !== undefined && event.logical >= 0 && event.logical < n ? event.logical : null));
+    const hover = (index: number | null | undefined): void => setHovered(index != null && index >= 0 && index < n ? index : null);
+    chart.subscribeCrosshairMove((event) => hover(event.logical));
+    const removeGestures = addChartGestures(chart, container.current, { series, onHover: hover, onManualPrice: setManualPrice });
     chart.timeScale().fitContent();
     return () => {
       chartRef.current = null;
+      removeGestures();
       chart.remove();
       setHovered(null);
+      setManualPrice(false);
     };
   }, [report, intraday, n]);
 
   useEffect(() => {
-    chartRef.current?.priceScale('right', 0).applyOptions({ mode: scale === 'log' ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal });
+    if (!chartRef.current) return;
+    chartRef.current.priceScale('right', 0).applyOptions({ mode: scale === 'log' ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal });
+    // A range set by hand does not carry over to the other scale.
+    fitPrices(chartRef.current);
+    setManualPrice(false);
   }, [scale, report, intraday]);
 
+  const fit = (): void => {
+    if (chartRef.current) fitPrices(chartRef.current);
+    setManualPrice(false);
+  };
   const bar = Math.min(hovered ?? n - 1, n - 1);
   const time = report.time[bar];
   return (
@@ -99,12 +116,15 @@ export default function PerformanceChart({ report, intraday }: { report: Perform
           onChange={setScale}
         />
       </div>
-      <div
-        ref={container}
-        role="img"
-        aria-label={`Account value: the strategy ended at ${fmtUsd(report.equity[n - 1])}, Buy & Hold at ${fmtUsd(report.benchmarkEquity[n - 1])}.`}
-        className="h-[380px] w-full sm:h-[440px]"
-      />
+      <div className="relative">
+        <div
+          ref={container}
+          role="img"
+          aria-label={`Account value: the strategy ended at ${fmtUsd(report.equity[n - 1])}, Buy & Hold at ${fmtUsd(report.benchmarkEquity[n - 1])}.`}
+          className="h-[380px] max-h-[70svh] w-full sm:h-[440px]"
+        />
+        {manualPrice && <FitPriceButton onClick={fit} />}
+      </div>
     </div>
   );
 }
